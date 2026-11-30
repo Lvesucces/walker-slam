@@ -1,0 +1,7 @@
+# Software selection only; the raw sensor topic and hardware remain unchanged.
+# +X is robot-forward under the audited vendor lidar/IMU/base transforms.
+# Set mode to "off" (quoted YAML string) to forward original valid messages.
+# Apply mode changes with a full project reset; no runtime hot swap.
+mode: front180
+# Existing map self radius, now also applied before our estimator.
+min_range: 0.35

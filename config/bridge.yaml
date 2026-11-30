@@ -1,0 +1,19 @@
+/**:
+  ros__parameters:
+    address: 192.168.31.47
+    port: 8765
+    capabilities: [connectionGraph]
+    topic_whitelist: ['^/livox/(lidar|imu)$', '^/walker_slam/(cloud_registered|cloud_map|odom|path|grid_map|tf|tf_static|diagnostics|lidar_filtered|filter_diagnostics)$', '^/walker_slam/localization/(reference_cloud|reference_grid|cloud|pose|path|markers|status)$', '^/walker_slam/navigation/(map|global_costmap|local_costmap|obstacles|coverage|path|local_trajectory|footprint|goal|status)$']
+    client_topic_whitelist: ['a^']
+    service_whitelist: ['a^']
+    param_whitelist: ['a^']
+    asset_uri_allowlist: ['a^']
+    remote_access: false
+    sysinfo: false
+    publish_client_count: false
+    min_qos_depth: 1
+    max_qos_depth: 1
+    num_threads: 2
+    send_buffer_limit: 8000000
+    message_backlog_size: 4
+    point_cloud_compression_topic_denylist: ['.*']

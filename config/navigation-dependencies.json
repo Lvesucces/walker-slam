@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "architecture": "aarch64",
+  "ros_distro": "humble",
+  "requested": [
+    "ros-humble-nav2-smac-planner",
+    "ros-humble-nav2-mppi-controller",
+    "nlohmann-json3-dev"
+  ],
+  "packages": [
+    {
+      "name": "libbenchmark1",
+      "version": "1.6.1-1",
+      "filename": "libbenchmark1_1.6.1-1_arm64.deb",
+      "sha256": "2a23536fb4e427e42a0593e24cb23dcfa470f22d15261b36b52d526ae41a7cd8"
+    },
+    {
+      "name": "libbenchmark-dev",
+      "version": "1.6.1-1",
+      "filename": "libbenchmark-dev_1.6.1-1_arm64.deb",
+      "sha256": "3b399068e9be784dad79dbb1827d0c5eadf27c53bd86523d698d164f0fcd1862"
+    },
+    {
+      "name": "xtl-dev",
+      "version": "0.7.2-2",
+      "filename": "xtl-dev_0.7.2-2_all.deb",
+      "sha256": "4c03cb8f283024af22dd354abeb45f5f5eb247ac39ebfdfcd09d57be7f251189"
+    },
+    {
+      "name": "libxtensor-dev",
+      "version": "0.23.10-15",
+      "filename": "libxtensor-dev_0.23.10-15_arm64.deb",
+      "sha256": "5d5bff45948f8106be7edd589cf775d4417c489ac9fcbd01df5abf586afc0318"
+    },
+    {
+      "name": "ros-humble-bond",
+      "version": "4.1.4-1jammy.20260907.213324",
+      "filename": "ros-humble-bond_4.1.4-1jammy.20260907.213324_arm64.deb",
+      "sha256": "d33b07e69b4ccb8a72ca6ef8ded95853e2cbf809162330db3e0dd6e008052185"
+    },
+    {
+      "name": "ros-humble-smclib",
+      "version": "4.1.4-1jammy.20260317.155452",
+      "filename": "ros-humble-smclib_4.1.4-1jammy.20260317.155452_arm64.deb",
+      "sha256": "0b32026c44f8f3305372c70992f9f5bcadeb467cbead2d263a3eba049f8626b7"
+    },
+    {
+      "name": "ros-humble-bondcpp",
+      "version": "4.1.4-1jammy.20260909.212554",
+      "filename": "ros-humble-bondcpp_4.1.4-1jammy.20260909.212554_arm64.deb",
+      "sha256": "e61e6d4ca4193a1065130e18760171f446ed25dd25bdc3f06355148bd3ddc6a4"
+    },
+    {
+      "name": "ros-humble-nav2-common",
+      "version": "1.1.20-1jammy.20260907.233655",
+      "filename": "ros-humble-nav2-common_1.1.20-1jammy.20260907.233655_arm64.deb",
+      "sha256": "405d6431bb2f0f04398c07ae7a699631deac92b6e212e9d89c0550853658871d"
+    },
+    {
+      "name": "ros-humble-nav2-msgs",
+      "version": "1.1.20-1jammy.20260908.013256",
+      "filename": "ros-humble-nav2-msgs_1.1.20-1jammy.20260908.013256_arm64.deb",
+      "sha256": "aaffec99190aeae54c79ce3ec2a1d80de394140aa19d4626145390094d6151ef"
+    },
+    {
+      "name": "ros-humble-nav2-util",
+      "version": "1.1.20-1jammy.20260916.052614",
+      "filename": "ros-humble-nav2-util_1.1.20-1jammy.20260916.052614_arm64.deb",
+      "sha256": "392a06da9ee5d781db935c4b3aa56089be0f78a125e866e18d6ae0212d109d12"
+    },
+    {
+      "name": "ros-humble-nav2-voxel-grid",
+      "version": "1.1.20-1jammy.20260908.021935",
+      "filename": "ros-humble-nav2-voxel-grid_1.1.20-1jammy.20260908.021935_arm64.deb",
+      "sha256": "2799a1efd258e04a83c1c69c5aea24e5c53ed8a829d26087337ff71daddd5ccf"
+    },
+    {
+      "name": "ros-humble-nav2-costmap-2d",
+      "version": "1.1.20-1jammy.20260916.124031",
+      "filename": "ros-humble-nav2-costmap-2d_1.1.20-1jammy.20260916.124031_arm64.deb",
+      "sha256": "9a7fb135bb07a7abe92cd9231471af867906d76a5851b2ed0c56ba272a9cfbe8"
+    },
+    {
+      "name": "ros-humble-nav2-core",
+      "version": "1.1.20-1jammy.20260916.130152",
+      "filename": "ros-humble-nav2-core_1.1.20-1jammy.20260916.130152_arm64.deb",
+      "sha256": "c4f05db931cbf70622ee595c87649ca0109bbae358470783c684e5b51921a9ed"
+    },
+    {
+      "name": "ros-humble-nav2-mppi-controller",
+      "version": "1.1.20-1jammy.20260916.130539",
+      "filename": "ros-humble-nav2-mppi-controller_1.1.20-1jammy.20260916.130539_arm64.deb",
+      "sha256": "3d836686c128dca3b027b0435cb34baf4edb183f455f718acf2b65215810f4cb"
+    },
+    {
+      "name": "ros-humble-nav2-smac-planner",
+      "version": "1.1.20-1jammy.20260916.131156",
+      "filename": "ros-humble-nav2-smac-planner_1.1.20-1jammy.20260916.131156_arm64.deb",
+      "sha256": "38419e31d62a9cda9e876ac5a15bd8a2fcd6fcf613907e5c4bbad06ddae39fb3"
+    }
+  ]
+}

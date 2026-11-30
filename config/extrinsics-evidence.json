@@ -1,0 +1,13 @@
+{
+  "source": "Existing /tf imu -> lidar observed twice; independently corroborated by controller read-only extraction of actual slam_evt8 vendor configuration",
+  "vendor_config": "jetson2-proxy:/home/nvidia/robot_motion_control/install/humanoid_lidar_slam/share/humanoid_lidar_slam/config/slam_evt8/humanoid_slam.yaml",
+  "vendor_launch": "slam_evt8.launch.py selects sParamsDir=slam_evt8/; ros2.yaml selects /livox/lidar and /livox/imu",
+  "observed_unix": 1793860631.093068,
+  "parent": "imu",
+  "child": "lidar",
+  "raw_lidar_frame": "lidar",
+  "raw_imu_frame": "livox_frame",
+  "translation": [-0.011, -0.02329, 0.04412],
+  "quaternion": [0.0, 0.0, 0.0, 1.0],
+  "limitation": "Factory configuration applies this transform to the same input topics despite Imu header livox_frame; revalidate after any sensor remount or driver transform change"
+}

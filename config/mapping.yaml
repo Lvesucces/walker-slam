@@ -1,0 +1,13 @@
+resolution: 0.05
+size: 800
+# Dominant stationary gravity-aligned floor return band -1.65..-1.60m.
+# This is a local planar-floor assumption, not the base_link TF height.
+ground_z: -1.62
+min_height: 0.15
+max_height: 2.0
+self_radius: 0.35
+display_voxel: 0.05
+max_points: 200000
+max_range: 18.0
+raytrace: true
+ray_bins: 1440

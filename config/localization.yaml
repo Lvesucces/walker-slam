@@ -1,0 +1,9 @@
+# Computation belongs to this independent overlay; sensor/filter configs unchanged.
+input_timeout: 1.5
+correction_timeout: 8.0
+confirmations: 3
+submap_seconds: 1.2
+submap_max_points: 120000
+match_interval: 0.5
+worker_timeout: 20.0
+cache_quota_bytes: 268435456

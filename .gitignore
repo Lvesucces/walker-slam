@@ -1,0 +1,24 @@
+build/
+install/
+log/
+logs/
+data/
+deps/
+cache/
+.runtime/
+.venv/
+__pycache__/
+*.pyc
+src/FAST_LIO/
+docs/codex-*.txt
+
+# Local measurements, credentials and machine-generated backups
+.DS_Store
+._*
+*.bak-*
+docs/measurements/
+docs/navigation-ui-*.jpg
+docs/*-results*.md
+docs/*-retest*.md
+docs/navigation-deployment-check-*.json
+docs/navigation-final-state-*.json

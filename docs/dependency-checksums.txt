@@ -1,0 +1,5 @@
+765fe7bff62134db942c00953544f62f483cebc6ccf2b9153fb6fd40570e6b9c  deps/debs/libasio-dev_1%3a1.18.1-1_all.deb
+229a50ac36550c364519159f62b0f5c392705d8f360e31ee17f0b0549b8ff722  deps/debs/libwebsocketpp-dev_0.8.2-4_arm64.deb
+797ce4368009157b200b57098f1ee65e4000430579a2891f7e1f0f60f9c79916  deps/debs/ros-humble-foxglove-bridge_3.6.0-1jammy.20260929.215014_arm64.deb
+9341431e93ac09268fab3f99649b919dfe70584947f444f14650ad0a32a097b2  deps/debs/ros-humble-pcl-conversions_2.4.5-2jammy.20260908.043036_arm64.deb
+fd7d371fdb1666047b007379fda4b897befa65bfb1323ead8773b7ae62a3c4c5  deps/debs/ros-humble-rosx-introspection_2.3.0-1jammy.20260910.002055_arm64.deb

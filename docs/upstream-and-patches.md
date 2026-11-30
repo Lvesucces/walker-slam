@@ -1,0 +1,16 @@
+# Native dependency and patch record
+
+- FAST-LIO: https://github.com/hku-mars/FAST_LIO, ROS2 branch, exact commit `cc3c9e8b1469b33b8072764d6db2348ed6dc597f`.
+- ikd-Tree submodule: `e2e3f4e9d3b95a9e66b1ba83dc98d4a05ed8a3c4` (upstream gitlink).
+- Livox message definitions: https://github.com/Livox-SDK/livox_ros_driver2 commit `21445540f0d100dc86a7e6df312dd70bbdb4afdf`; CustomMsg/CustomPoint and upstream license copied into the tracked messages-only package. No SDK or hardware executable.
+- Foxglove legacy bridge: https://github.com/foxglove/ros-foxglove-bridge commit `e4af8e156b99bdb51135a0612d97436cc355049f`, tag0.8.3, unmodified, installed to `deps/foxglove-legacy`. Selected because the downloaded3.6.0 binary rejected the `foxglove.websocket.v1` subprotocol used by Lichtblick; its SDK subprotocol was separately verified.
+- Native system prerequisites reused: `/opt/ros/humble`, PCL1.12.1, Eigen3.4, GCC11, CMake, colcon, Python3.10/numpy/yaml/websockets. No global installs.
+- Extracted build dependencies: websocketpp0.8.2-4, asio1.18.1-1, rosx_introspection2.3.0-1jammy.20260910.002055. SHA256 values in `dependency-checksums.txt`. Downloaded newer pcl_conversions package was unnecessary and is not extracted/used.
+
+`scripts/setup_deps.sh` downloads/extracts local dependencies and builds the compatible bridge. `scripts/build.sh` pins and applies `patches/fastlio-walker.patch`, then builds the native colcon overlay. Existing modified upstream checkout must match the patch; the script refuses an ambiguous patch state. No vendor tree is modified.
+
+The FAST-LIO patch removes unused pcl_ros CMake dependency, declares tf2_msgs, adds parser type5, retains every finite non-blind point, and stores real relative milliseconds in curvature for upstream deskew. Packed input schema/endian/size/time window are validated; epoch double is converted to int64 before subtracting the integer header stamp. Input already has256ns epoch quantization. Tag/line are carried in normal_x/normal_y in the internal PointXYZINormal representation and retained in registered output; curvature contains relative milliseconds. Raw26-byte `/livox/lidar` remains the canonical unchanged sensor schema.
+
+All hardcoded output topics/frames are project scoped. TF publishes directly on `/walker_slam/tf`; scripts also remap both conventional TF topic names. `walker_map` initializes z-up from stationary mean acceleration, with arbitrary heading. Raw acceleration is not multiplied by9.81: upstream IMU processing normalizes it internally. Extrinsic estimation is disabled; a live preflight compares existing `imu→lidar` TF to the supplied rigid transform. Covariance is populated before odometry publication.
+
+Resource changes: cloud publisher depth1; input backlog guards20 lidar/4000 IMU; path capped2000 poses; timing-array index bounded; debug streams sent to `/dev/null`; algorithm map stops after1million active points, spatial local cube60m; display cloud capped200k voxels and grid800². Timestamp regression >0.5s stops the estimator for a complete project reset, while duplicates/small out-of-order stamps are dropped. Upstream unlimited PCD accumulation is disabled. Saving uses the exact published display snapshot in the mapping node.
