@@ -1,0 +1,365 @@
+{
+  "schema": 1,
+  "os": "jammy",
+  "architecture": "arm64",
+  "ros_distro": "humble",
+  "requested": [
+    "ros-humble-nav2-planner",
+    "ros-humble-nav2-controller",
+    "ros-humble-nav2-bt-navigator",
+    "ros-humble-nav2-lifecycle-manager",
+    "ros-humble-nav2-behavior-tree",
+    "ros-humble-nav2-behaviors",
+    "ros-humble-nav2-smac-planner",
+    "ros-humble-nav2-mppi-controller",
+    "ros-humble-diagnostic-updater"
+  ],
+  "sources": {
+    "ros": [
+      "http://packages.ros.org/ros2/ubuntu",
+      "https://mirrors.ustc.edu.cn/ros2/ubuntu"
+    ],
+    "ubuntu": [
+      "https://ports.ubuntu.com/ubuntu-ports",
+      "https://mirrors.ustc.edu.cn/ubuntu-ports"
+    ]
+  },
+  "packages": [
+    {
+      "package": "comerr-dev",
+      "version": "2.1-1.46.5-2ubuntu1.2",
+      "architecture": "arm64",
+      "path": "pool/main/e/e2fsprogs/comerr-dev_2.1-1.46.5-2ubuntu1.2_arm64.deb",
+      "sha256": "a6585603effb0acd9d0732b0c3a0a1f3730f420bc2e1d9b269c42ebf0997eb2c"
+    },
+    {
+      "package": "krb5-multidev",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/krb5-multidev_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "a4767bf6a148de68b2a649410cbc82426bdebacbf5b939ddfadc48fc4d5c1143"
+    },
+    {
+      "package": "libbenchmark-dev",
+      "version": "1.6.1-1",
+      "architecture": "arm64",
+      "path": "pool/universe/b/benchmark/libbenchmark-dev_1.6.1-1_arm64.deb",
+      "sha256": "3b399068e9be784dad79dbb1827d0c5eadf27c53bd86523d698d164f0fcd1862"
+    },
+    {
+      "package": "libbenchmark1",
+      "version": "1.6.1-1",
+      "architecture": "arm64",
+      "path": "pool/universe/b/benchmark/libbenchmark1_1.6.1-1_arm64.deb",
+      "sha256": "2a23536fb4e427e42a0593e24cb23dcfa470f22d15261b36b52d526ae41a7cd8"
+    },
+    {
+      "package": "libbsd-dev",
+      "version": "0.11.5-1",
+      "architecture": "arm64",
+      "path": "pool/main/libb/libbsd/libbsd-dev_0.11.5-1_arm64.deb",
+      "sha256": "20e8b1120028fc941d013155d12bcd9c0b4d543964897cd47793c66663057b0a"
+    },
+    {
+      "package": "libcom-err2",
+      "version": "1.46.5-2ubuntu1.2",
+      "architecture": "arm64",
+      "path": "pool/main/e/e2fsprogs/libcom-err2_1.46.5-2ubuntu1.2_arm64.deb",
+      "sha256": "3a7b6a2b34c2171b7c8f9ddae58c93b6e416fcd9ac4fa8eb5a15a1a8f3f99afa"
+    },
+    {
+      "package": "libgssapi-krb5-2",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libgssapi-krb5-2_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "a7fe819916dba984d3aec5ad866260247d2fbe6c2ee9f8961ac5acc1a024e345"
+    },
+    {
+      "package": "libgssrpc4",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libgssrpc4_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "cc5d169993fc9cde5ecd2e585524d9af27c799a2546813b9de11e10e3dada0f8"
+    },
+    {
+      "package": "libk5crypto3",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libk5crypto3_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "93e961e0739ebac835df48b7bf228d423979936c7a90b4cf5c0dee6aa2a2f8a7"
+    },
+    {
+      "package": "libkadm5clnt-mit12",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libkadm5clnt-mit12_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "ff9596522c865cdcffe50e29dd6f33c3abf187d7f8d96068a7b1872ee662f350"
+    },
+    {
+      "package": "libkadm5srv-mit12",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libkadm5srv-mit12_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "29f09221402a383753720adfee2a16dbd938c3366c148aa09b2a392cb7c30d0c"
+    },
+    {
+      "package": "libkdb5-10",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libkdb5-10_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "4e4201a205ac16f95e9cc595e95c0da35849688ca61ee1f85a4ff7a753ddf121"
+    },
+    {
+      "package": "libkrb5-3",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libkrb5-3_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "bad00654965c864f5016c6e7813dc4f35bdd784e5817fbf477e234f180b34556"
+    },
+    {
+      "package": "libkrb5-dev",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libkrb5-dev_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "ef1d6b8c45faaa1e24302c2737dee53da59200859475bbc06906f97264572b20"
+    },
+    {
+      "package": "libkrb5support0",
+      "version": "1.19.2-2ubuntu0.12",
+      "architecture": "arm64",
+      "path": "pool/main/k/krb5/libkrb5support0_1.19.2-2ubuntu0.12_arm64.deb",
+      "sha256": "88b9b95beeb55434e2826d1d6b98a0af5b13ead2d9a2c6be67da0fa0b4921a0f"
+    },
+    {
+      "package": "libmd-dev",
+      "version": "1.0.4-1build1",
+      "architecture": "arm64",
+      "path": "pool/main/libm/libmd/libmd-dev_1.0.4-1build1_arm64.deb",
+      "sha256": "a7ed1280c3eb617327c21a28fa9dec31a967fa487ed1fa11f558a6a7564225a2"
+    },
+    {
+      "package": "libncurses-dev",
+      "version": "6.3-2ubuntu0.3",
+      "architecture": "arm64",
+      "path": "pool/main/n/ncurses/libncurses-dev_6.3-2ubuntu0.3_arm64.deb",
+      "sha256": "06034fd774c62238a11734da33b31085277ad8b06518ea7fdbedeeb7fce67918"
+    },
+    {
+      "package": "libncurses6",
+      "version": "6.3-2ubuntu0.3",
+      "architecture": "arm64",
+      "path": "pool/main/n/ncurses/libncurses6_6.3-2ubuntu0.3_arm64.deb",
+      "sha256": "5a6fdc731d7c5f2c180de3367b8b482fe108369e5af3125104db4f8151fce9bc"
+    },
+    {
+      "package": "libncursesw6",
+      "version": "6.3-2ubuntu0.3",
+      "architecture": "arm64",
+      "path": "pool/main/n/ncurses/libncursesw6_6.3-2ubuntu0.3_arm64.deb",
+      "sha256": "587257cb8455cf87dc963bc73cec4142ecba187cc9de7d3973f07b245d8bc6d7"
+    },
+    {
+      "package": "libnorm-dev",
+      "version": "1.5.9+dfsg-2",
+      "architecture": "arm64",
+      "path": "pool/universe/n/norm/libnorm-dev_1.5.9+dfsg-2_arm64.deb",
+      "sha256": "6d6116ff7f8481901b9ac61b0d0566048d7c1c36616fd6bd24d2e7ae4c0bd20e"
+    },
+    {
+      "package": "libpgm-dev",
+      "version": "5.3.128~dfsg-2",
+      "architecture": "arm64",
+      "path": "pool/universe/libp/libpgm/libpgm-dev_5.3.128~dfsg-2_arm64.deb",
+      "sha256": "ce25950c0bdff5ba5da15935b50f9a4dddac7efcee1b4a1c19c293dce45960c3"
+    },
+    {
+      "package": "libsodium-dev",
+      "version": "1.0.18-1ubuntu0.22.04.1",
+      "architecture": "arm64",
+      "path": "pool/main/libs/libsodium/libsodium-dev_1.0.18-1ubuntu0.22.04.1_arm64.deb",
+      "sha256": "230c6746a88e190342340cc6af2a1d4ba0487fc9c6a671fda66da5e24cbc4b2e"
+    },
+    {
+      "package": "libsodium23",
+      "version": "1.0.18-1ubuntu0.22.04.1",
+      "architecture": "arm64",
+      "path": "pool/main/libs/libsodium/libsodium23_1.0.18-1ubuntu0.22.04.1_arm64.deb",
+      "sha256": "c2e0caf84eec5b1a176d4ab75f47b78234ff94118cd3cd6eb3d5d0dc4b4c7ade"
+    },
+    {
+      "package": "libtinfo6",
+      "version": "6.3-2ubuntu0.3",
+      "architecture": "arm64",
+      "path": "pool/main/n/ncurses/libtinfo6_6.3-2ubuntu0.3_arm64.deb",
+      "sha256": "971b5fd1cf8f7d68ba00f40d8eec6474fae6a6adbe19883aa42dd2b74c672e4a"
+    },
+    {
+      "package": "libxtensor-dev",
+      "version": "0.23.10-15",
+      "architecture": "arm64",
+      "path": "pool/universe/x/xtensor/libxtensor-dev_0.23.10-15_arm64.deb",
+      "sha256": "5d5bff45948f8106be7edd589cf775d4417c489ac9fcbd01df5abf586afc0318"
+    },
+    {
+      "package": "libzmq3-dev",
+      "version": "4.3.4-2",
+      "architecture": "arm64",
+      "path": "pool/universe/z/zeromq3/libzmq3-dev_4.3.4-2_arm64.deb",
+      "sha256": "0ae3db1fab99baee22ef5ce7994999191c653c51b16b2e45e8208cb63ea8bad4"
+    },
+    {
+      "package": "ros-humble-behaviortree-cpp-v3",
+      "version": "3.8.7-1jammy.20261106.180547",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-behaviortree-cpp-v3/ros-humble-behaviortree-cpp-v3_3.8.7-1jammy.20261106.180547_arm64.deb",
+      "sha256": "ba42fb8cd17cf6ea6df44718b6c42d1a2ab6fc5cc0cafb7368cd6aff3bb9efc3"
+    },
+    {
+      "package": "ros-humble-bond",
+      "version": "4.1.4-1jammy.20261106.132733",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-bond/ros-humble-bond_4.1.4-1jammy.20261106.132733_arm64.deb",
+      "sha256": "1472a956b51bef8e781e1044e1c07b31cce7062f031349f4b462c4c04854b922"
+    },
+    {
+      "package": "ros-humble-bondcpp",
+      "version": "4.1.4-1jammy.20261106.225405",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-bondcpp/ros-humble-bondcpp_4.1.4-1jammy.20261106.225405_arm64.deb",
+      "sha256": "cd8ab561f86d895fbfd64a1e6c9ba05663fe32e88735fef1d835292f773896c8"
+    },
+    {
+      "package": "ros-humble-diagnostic-updater",
+      "version": "4.0.7-1jammy.20261106.185344",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-diagnostic-updater/ros-humble-diagnostic-updater_4.0.7-1jammy.20261106.185344_arm64.deb",
+      "sha256": "7913be02a6f2e35a2200770b190dcec685852c70d03023c4032b93286afcf46a"
+    },
+    {
+      "package": "ros-humble-nav-2d-msgs",
+      "version": "1.1.20-1jammy.20261106.144010",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav-2d-msgs/ros-humble-nav-2d-msgs_1.1.20-1jammy.20261106.144010_arm64.deb",
+      "sha256": "26224d4ed3de515746b85cc23f3a58488575c2d9ff29ae29e9c938172f71d925"
+    },
+    {
+      "package": "ros-humble-nav-2d-utils",
+      "version": "1.1.20-1jammy.20261106.231435",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav-2d-utils/ros-humble-nav-2d-utils_1.1.20-1jammy.20261106.231435_arm64.deb",
+      "sha256": "a8903053265204672fb7ff4466a703d707fab2c440797d957080707aad76d09d"
+    },
+    {
+      "package": "ros-humble-nav2-behavior-tree",
+      "version": "1.1.20-1jammy.20261106.230848",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-behavior-tree/ros-humble-nav2-behavior-tree_1.1.20-1jammy.20261106.230848_arm64.deb",
+      "sha256": "8c536358691798938ec321b244c6cd9a9e2ff1a4d18b00a18dd81cc62b6971a0"
+    },
+    {
+      "package": "ros-humble-nav2-behaviors",
+      "version": "1.1.20-1jammy.20261107.042240",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-behaviors/ros-humble-nav2-behaviors_1.1.20-1jammy.20261107.042240_arm64.deb",
+      "sha256": "778bead172e4b81d4f8717ae31f7df5c1966628265898bccbb6c571c2780cfd1"
+    },
+    {
+      "package": "ros-humble-nav2-bt-navigator",
+      "version": "1.1.20-1jammy.20261106.235450",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-bt-navigator/ros-humble-nav2-bt-navigator_1.1.20-1jammy.20261106.235450_arm64.deb",
+      "sha256": "75ab735d62314be9405a5989a88fa25e46fafe33c92b10b7a1b9ed6cd06bb804"
+    },
+    {
+      "package": "ros-humble-nav2-common",
+      "version": "1.1.20-1jammy.20261106.160825",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-common/ros-humble-nav2-common_1.1.20-1jammy.20261106.160825_arm64.deb",
+      "sha256": "80af2df136aea2b72c89a05e600f9de5a03580a28e351c63c49df786256ba26c"
+    },
+    {
+      "package": "ros-humble-nav2-controller",
+      "version": "1.1.20-1jammy.20261106.235403",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-controller/ros-humble-nav2-controller_1.1.20-1jammy.20261106.235403_arm64.deb",
+      "sha256": "80381ba8254bea690e715169dde49ae36c68318c9f4a23ff2ba7c2abeb85f3bc"
+    },
+    {
+      "package": "ros-humble-nav2-core",
+      "version": "1.1.20-1jammy.20261106.234745",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-core/ros-humble-nav2-core_1.1.20-1jammy.20261106.234745_arm64.deb",
+      "sha256": "b8cd37ad6788f86e8acc0b6fb8ac49e788584c77fbccfbdb8df64c83a6ed8f7c"
+    },
+    {
+      "package": "ros-humble-nav2-costmap-2d",
+      "version": "1.1.20-1jammy.20261106.232021",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-costmap-2d/ros-humble-nav2-costmap-2d_1.1.20-1jammy.20261106.232021_arm64.deb",
+      "sha256": "172c77cf93725667807f3392202fa22d5eeab708920f0893e5cbf576f1c8ddb4"
+    },
+    {
+      "package": "ros-humble-nav2-lifecycle-manager",
+      "version": "1.1.20-1jammy.20261106.231012",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-lifecycle-manager/ros-humble-nav2-lifecycle-manager_1.1.20-1jammy.20261106.231012_arm64.deb",
+      "sha256": "0d0a88df037d4dd41a4d5f760427a6667b863f1cd8f6ef7a1a5ead1212fa0034"
+    },
+    {
+      "package": "ros-humble-nav2-mppi-controller",
+      "version": "1.1.20-1jammy.20261106.235508",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-mppi-controller/ros-humble-nav2-mppi-controller_1.1.20-1jammy.20261106.235508_arm64.deb",
+      "sha256": "fd039b26c8c593c4b448b66adf334a3645754d7be795e0dabcfc9aa728a1e730"
+    },
+    {
+      "package": "ros-humble-nav2-msgs",
+      "version": "1.1.20-1jammy.20261106.163346",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-msgs/ros-humble-nav2-msgs_1.1.20-1jammy.20261106.163346_arm64.deb",
+      "sha256": "38f49031d4ac128583bb25279a65df23573be3ccd55c432c41cf17818d3f0824"
+    },
+    {
+      "package": "ros-humble-nav2-planner",
+      "version": "1.1.20-1jammy.20261106.235055",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-planner/ros-humble-nav2-planner_1.1.20-1jammy.20261106.235055_arm64.deb",
+      "sha256": "c8e6f21d3087176e83ebd2a4aa1b58e9073cd8b287d500b156f0042e507dadbb"
+    },
+    {
+      "package": "ros-humble-nav2-smac-planner",
+      "version": "1.1.20-1jammy.20261107.021733",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-smac-planner/ros-humble-nav2-smac-planner_1.1.20-1jammy.20261107.021733_arm64.deb",
+      "sha256": "f9c7d2446be0e0c1ec6f41eb9a898aeb91780b77ce7d3acd64531067a10faa69"
+    },
+    {
+      "package": "ros-humble-nav2-util",
+      "version": "1.1.20-1jammy.20261106.225740",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-util/ros-humble-nav2-util_1.1.20-1jammy.20261106.225740_arm64.deb",
+      "sha256": "2a1f2e5b37928bd6e76ec0e0d0cadc74230f30f45c023d51d158082ad72f0dc9"
+    },
+    {
+      "package": "ros-humble-nav2-voxel-grid",
+      "version": "1.1.20-1jammy.20261106.180023",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-nav2-voxel-grid/ros-humble-nav2-voxel-grid_1.1.20-1jammy.20261106.180023_arm64.deb",
+      "sha256": "b032ecf9bef2bfb7ed98e378efae42a6b069c26f88a8d133cf484da382ac0f96"
+    },
+    {
+      "package": "ros-humble-smclib",
+      "version": "4.1.4-1jammy.20261027.222508",
+      "architecture": "arm64",
+      "path": "pool/main/r/ros-humble-smclib/ros-humble-smclib_4.1.4-1jammy.20261027.222508_arm64.deb",
+      "sha256": "1f05a49c0db4f2c0a85afa16e9f2b7619d61808ae976b86396f5fecbfb832c06"
+    },
+    {
+      "package": "xtl-dev",
+      "version": "0.7.2-2",
+      "architecture": "all",
+      "path": "pool/universe/x/xtl/xtl-dev_0.7.2-2_all.deb",
+      "sha256": "4c03cb8f283024af22dd354abeb45f5f5eb247ac39ebfdfcd09d57be7f251189"
+    }
+  ]
+}

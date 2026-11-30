@@ -1,6 +1,6 @@
 # 天工机器人接入原生 Nav2
 
-2026-11-30 · 设计稿，待确认
+2026-11-30 · 用户已确认，按原生 Nav2 方案实施
 
 ## 目标与范围
 
@@ -44,6 +44,6 @@
 | 取消、换目标或定位会话失效 | 原任务控制失效，迟到速度无法恢复运动；到达同时满足配置的位置与朝向容差 |
 | 可见范围边缘或定位校正 | 过期点或错误雷达原点不能被用作空间已清空的证据；动态障碍不破坏静态墙体，地图编辑结果仍生效 |
 
-第一阶段在隔离输入下执行上述验证并记录结果，实机迁移另行实施。目前内容仅为设计。
+第一阶段在隔离输入下执行上述验证并记录结果，实机迁移另行实施。执行结果见项目进度记录。
 
 Humble 的默认行为树给出规划与跟踪并行的参考实现，项目会按 Walker 的运动模型配置恢复和代价层。[Nav2 默认行为树](https://github.com/ros-navigation/navigation2/blob/humble/nav2_bt_navigator/behavior_trees/navigate_to_pose_w_replanning_and_recovery.xml) · [Humble 代价地图示例](https://github.com/ros-navigation/navigation2/blob/humble/nav2_bringup/params/nav2_params.yaml)

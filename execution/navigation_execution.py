@@ -181,6 +181,8 @@ class Trial:
             # execution command; wait for a newly computed post-ready sample.
             self.mark_seen(s['sample_id'])
             return dict(kind='wait')
+        if s.get('backend') == 'nav2' and s['control'] == [0., 0.]:
+            return self.wait_for_speed(preparing, s['sample_id'])
         if s['sample_id'] in self.used_samples:return dict(kind='wait')
         self.used_samples.add(s['sample_id']);self.seq+=1
         return dict(kind='command',seq=self.seq,valid_until=valid_until,**velocity(s['control']))
@@ -228,11 +230,12 @@ class ProposalFeed:
 
 
 class NavigationExecution:
-    def __init__(self,manual,runner,now=time.monotonic,*,autonomous=False,feed_factory=None):
+    def __init__(self,manual,runner,now=time.monotonic,*,autonomous=False,feed_factory=None,native_lease=None):
         self.manual=manual;self.runner=runner;self.now=now;self.lock=threading.RLock();self.closed=threading.Event();self.thread=None
         self.autonomous=autonomous;self.feed_factory=feed_factory or (lambda:ProposalFeed(runner))
         self.sample=None;self.valid_until=-math.inf;self.received=-math.inf;self.trial=None;self.owner=None;self.heartbeat=-math.inf
         self.feed_error=None
+        self.native_lease=native_lease
         self.worker_seen_ready=False
         self.cancelled=set();self.history={};self.state=dict(phase='idle',session_id=None,active=False,walk_mode=DEFAULT_WALK_MODE,message='等待新鲜规划建议；打开页面不会执行。')
 
@@ -243,6 +246,8 @@ class NavigationExecution:
                 if self.feed_error:raise ValueError('导航读取中断：'+self.feed_error)
                 if self.sample is None:raise ValueError('等待导航控制建议')
                 now=self.now()
+                if self.sample.get('backend') == 'nav2' and self.native_lease is None:
+                    raise ValueError('Nav2 需要板端执行会话')
                 Trial(self.sample,now)
                 if not finite(self.valid_until) or not now<self.valid_until<=now+CONTROL_TTL:raise ValueError('局部控制已过有效期，等待新一轮规划')
                 ready=self.manual.snapshot()['can_start'] and not self.state['active'] and not self.closed.is_set()
@@ -300,6 +305,9 @@ class NavigationExecution:
 
     def _stop(self,reason,outcome='blocked'):
         if self.state['active']:
+            if self.native_lease is not None:
+                try: self.native_lease.clear()
+                except OSError: pass  # The short lease also expires independently.
             self.manual.call('stop',str(uuid.uuid4()),{'session_id':self.state['session_id']})
             self.state.update(phase='stopping',active=False,message=reason,outcome=outcome,command=None)
             self.trial=None
@@ -322,6 +330,20 @@ class NavigationExecution:
             # the next read after readiness so startup never flushes a buffer.
             worker_ready=control_ready and self.worker_seen_ready
             self.worker_seen_ready=control_ready
+            if sample.get('backend') == 'nav2':
+                if self.native_lease is None:
+                    self._stop('Nav2 执行会话不可用')
+                    return
+                if control_ready:
+                    try:
+                        self.native_lease.renew(self.state['session_id'], self.trial.binding, time.time())
+                    except OSError:
+                        self._stop('无法更新本次 Nav2 执行会话')
+                        return
+                if sample.get('execution_id') != self.state['session_id']:
+                    # A preview may qualify the start request, never a gait command.
+                    sample=dict(sample,valid=False,arrived=False,proposal_expired=True)
+                    valid_until=self.now()
             result=self.trial.step(sample,self.now(),valid_until,preparing=preparing,worker_ready=worker_ready)
             if result['kind']=='stop':self._stop(result['reason'],result['outcome']);return
             try:

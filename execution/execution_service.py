@@ -61,7 +61,7 @@ class LocalProposalFeed:
             module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
             # A producer can replace the file between starting the read and opening it.
             # The production reader timestamps after loading the sample and localization.
-            self.reader=lambda root, now: module.read_sample(root)
+            self.reader=lambda root, now: module.read_sample(root, preview_candidate=True)
         started=self.monotonic(); stamp=self.wall()
         try: sample=self.reader(self.root, now=stamp)
         except (OSError,ValueError,KeyError,TypeError) as exc: raise ProposalUnavailable(str(exc)) from exc
@@ -116,7 +116,7 @@ class RobotExecutionService:
             if self.journal_error:
                 for view in (motion,execution):
                     view.update(can_start=False,message='执行记录写入失败：'+self.journal_error)
-            return {'manual':motion, 'execution':execution, 'api_version':2}
+            return {'manual':motion, 'execution':execution, 'api_version':2, 'native_nav2':True}
 
     def _record_terminal(self, motion):
         key=motion.get('session_id')
@@ -230,7 +230,12 @@ def main():
         except BlockingIOError: return 0
         socket_path=runtime/SOCKET_NAME; socket_path.unlink(missing_ok=True)
         manual=ManualMotionController(DirectMotionRunner(Path(__file__).resolve().parent,args.root/'.runtime/motion-link'))
-        execution=NavigationExecution(manual,None,autonomous=True,feed_factory=lambda:LocalProposalFeed(args.root))
+        import sys
+        sys.path.insert(0, str(args.root/'src/walker_navigation'))
+        from walker_navigation.native_session import ExecutionLease
+        lease = ExecutionLease(args.root/'.runtime')
+        lease.clear()
+        execution=NavigationExecution(manual,None,autonomous=True,feed_factory=lambda:LocalProposalFeed(args.root),native_lease=lease)
         service=RobotExecutionService(manual,execution,runtime/'requests.json')
         server=make_server(socket_path,service)
         def stop(*_): threading.Thread(target=server.shutdown,daemon=True).start()

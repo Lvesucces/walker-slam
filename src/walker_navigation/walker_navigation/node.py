@@ -7,13 +7,14 @@ from concurrent.futures import ThreadPoolExecutor
 import copy
 import json
 import math
+import os
 from pathlib import Path
 import signal
 import sys
 import time
 import base64
 import uuid
-ROOT=Path('/mnt/walker-slam');sys.path.insert(0,str(ROOT/'scripts'))
+ROOT=Path(os.environ.get('WALKER_NAV_ROOT','/mnt/walker-slam'));sys.path.insert(0,str(ROOT/'scripts'))
 import numpy as np
 import yaml
 import rclpy
@@ -69,6 +70,7 @@ def wire_grid(grid):
 
 
 class Navigation(Node):
+    backend = 'legacy'
     def __init__(self,args):
         super().__init__('preview',namespace='/walker_slam/navigation',enable_rosout=False)
         self.root=Path(args.root);self.runtime=self.root/'.runtime';self.id=args.nav_session_id
@@ -114,7 +116,8 @@ class Navigation(Node):
             self.grid=prior_grid(self.grid,base['cells'],xyz(reference),self.profile)
             self.direct_obstacles=DirectObstacleGrid(self.profile,self.grid)
             # Preparation is independent of live pose; no synthetic defaults enter this path.
-            self.preparation=self.pool.submit(prepare,self.profile,self.grid['resolution'],self.root)
+            if self.backend == 'legacy':
+                self.preparation=self.pool.submit(prepare,self.profile,self.grid['resolution'],self.root)
             if self.profile['observation']['rays_validated']:
                 mapping=yaml.safe_load((self.root/'config/fastlio.yaml').read_text())['/**']['ros__parameters']['mapping'];r=mapping['extrinsic_R'];t=mapping['extrinsic_T']
                 matrix=[r[0],r[1],r[2],t[0],r[3],r[4],r[5],t[1],r[6],r[7],r[8],t[2],0.,0.,0.,1.]
@@ -186,6 +189,10 @@ class Navigation(Node):
             if self.map_observation:self.map_observation.reset()
             if self.direct_obstacles:self.direct_obstacles.reset()
             self.localized_poses.clear()
+            if self.backend == 'nav2':
+                self.transforms.clear()
+                if self.nav2_observations is not None:
+                    self.nav2_observations.reset()
         self.last_cloud=ns;self.pairs.cloud(ns,msg)
     def imu(self,msg):
         value=dict(stamp=stamp(msg)/1e9,gyro=[msg.angular_velocity.x,msg.angular_velocity.y,msg.angular_velocity.z])
@@ -209,8 +216,18 @@ class Navigation(Node):
         # A scan end can arrive ahead of the navigation clock. Keep using the
         # last due observation until a newer pair is due on its source clock.
         now=self.now()
-        while self.pairs.ready and min(self.pairs.ready)/1e9<=now:
-            self.pending_pair=self.pairs.pop()
+        if self.backend == 'nav2':
+            # Localization can deliver TF after its cloud. Only consume up to the
+            # newest exact pair, leaving newer clouds queued for their transforms.
+            eligible = [ns for ns in self.pairs.ready if ns in self.transforms and ns/1e9 <= now]
+            if not eligible:
+                return
+            newest = max(eligible)
+            while self.pairs.ready and min(self.pairs.ready) <= newest:
+                self.pending_pair = self.pairs.pop()
+        else:
+            while self.pairs.ready and min(self.pairs.ready)/1e9<=now:
+                self.pending_pair=self.pairs.pop()
         if self.pending_pair is None:return
         cloud,odom=self.pending_pair;ns=stamp(cloud);seconds=ns/1e9
         transform=self.transforms.get(ns)
@@ -269,6 +286,8 @@ class Navigation(Node):
         # pose for planning and collision checks, including during a gait transient.
         vel_info=observed_velocity(self.base_history,seconds,self.profile['motion'])
         self.velocity=vel_info['velocity']
+        self.motion_compatible=vel_info.get('compatible') is True
+        self.velocity_reason=vel_info.get('reason')
         if not vel_info.get('compatible') and self.session.get('desired')=='preview':
             if now-getattr(self,'_last_vel_log',-math.inf)>=1.0:
                 self._last_vel_log=now
@@ -285,6 +304,8 @@ class Navigation(Node):
         if self.direct_obstacles is not None:
             self.direct_obstacles.update(points,base,transform,prior,seconds)
         self.consume_rays(base,seconds)
+        if self.backend == 'nav2':
+            self.nav2_observations.observe_scan(points, pose_data(odom.pose.pose), ns)
     def consume_rays(self,base,seconds):
         if not self.profile['observation']['rays_validated']:return
         o=self.profile['observation']
@@ -537,7 +558,12 @@ class Navigation(Node):
             map_to_odom=list(self.transform) if self.transform is not None else None,
             path=self.path,
             fresh=self.state.fresh(now) and self.localization_valid() and not self.stop_requested and not self.geometry_error)
+        self.annotate_sample(sample)
         atomic_status(self.runtime/'navigation-control-sample.json',sample)
+
+    def annotate_sample(self, sample):
+        pass
+
     def assemble_local(self,now):
         # Keep the rolling costmap on the saved map's axes AND cell boundaries.
         # Rotating historical cells into the odometry grid enlarged obstacles
@@ -690,7 +716,7 @@ class Navigation(Node):
         if self.prior_pose and self.state.fresh(now):value['nav_pose']=dict(zip(('x','y','yaw'),planar(self.prior_pose)))
         if self.volume:value.update(observation_mode=self.volume.mode,observation_reason=self.volume.reason)
         self.publish_footprints(value)
-        value.update(nav_session_id=self.id,command_id=self.session['command_id'],profile_hash=self.session['profile_hash'],updated_at=time.time(),
+        value.update(backend=self.backend,nav_session_id=self.id,command_id=self.session['command_id'],profile_hash=self.session['profile_hash'],updated_at=time.time(),
             path_stamp_ns=self.path_stamp,local_stamp_ns=self.local_stamp,footprint_stamp_ns=self.footprint_stamp,
             obstacles_stamp_ns=str(self.map_observation.stamp_ns) if observation_valid else None,
             observation_valid=observation_valid,observation_basis='localized_points_reference_floor',
@@ -708,7 +734,7 @@ class Navigation(Node):
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--root',default=str(ROOT));parser.add_argument('--nav-session-id',required=True);args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--root',default=str(ROOT));parser.add_argument('--nav-session-id',required=True);parser.add_argument('--backend',choices=('legacy','nav2'),default='legacy');args=parser.parse_args()
     stopping=False
     def stop(*_):
         nonlocal stopping
@@ -716,7 +742,11 @@ def main():
     signal.signal(signal.SIGINT,stop);signal.signal(signal.SIGTERM,stop)
     rclpy.init(args=['--ros-args','--disable-rosout-logs','--disable-external-lib-logs'],signal_handler_options=SignalHandlerOptions.NO);node=None
     try:
-        node=Navigation(args)
+        if args.backend == 'nav2':
+            from .native_navigation import NativeNavigation
+            node = NativeNavigation(args)
+        else:
+            node = Navigation(args)
         while rclpy.ok() and not stopping and not node.stop_requested:rclpy.spin_once(node,timeout_sec=.1)
     finally:
         if node is not None:node.close();node.destroy_node()

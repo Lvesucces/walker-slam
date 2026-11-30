@@ -1,0 +1,5 @@
+<library path="walker_native_plugins">
+  <class name="walker_navigation::EvidenceLayer" type="walker_navigation::EvidenceLayer" base_class_type="nav2_costmap_2d::Layer">
+    <description>Full-replacement time-stamped live obstacle overlay.</description>
+  </class>
+</library>

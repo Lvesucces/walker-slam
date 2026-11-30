@@ -49,7 +49,11 @@ def main():
         pubs=preview_publishers(node)
         allowed={'/walker_slam/navigation/'+name for name in ('map','global_costmap','local_costmap','obstacles','coverage','path','local_trajectory','footprint','goal','status')}
         names={name for name,_ in pubs};result['preview_publishers']=sorted(names)
-        unexpected=names-allowed-{'/parameter_events'}
+        internal=set()
+        if current.get('backend') == 'nav2':
+            prefix='/walker_slam/navigation/native/'
+            internal={prefix+k for k in ('static_map','global_obstacles','local_obstacles','tf','tf_static','odom')}
+        unexpected=names-allowed-internal-{'/parameter_events'}
         if unexpected:failures.append('Unexpected preview publisher: '+', '.join(sorted(unexpected)))
         if args.require_unconfigured and not allowed.issubset(names):failures.append('Preview outputs missing')
     finally:node.destroy_node();rclpy.try_shutdown()

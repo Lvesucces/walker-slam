@@ -1,0 +1,12 @@
+<root main_tree_to_execute="Navigate">
+  <BehaviorTree ID="Navigate">
+    <WalkerGoalScope goal="{goal}">
+      <PipelineSequence>
+        <WalkerRefreshPath hz="1.0" candidate="{candidate}" accepted="{path}">
+          <ComputePathToPose goal="{goal}" path="{candidate}" planner_id="GridBased"/>
+        </WalkerRefreshPath>
+        <FollowPath path="{path}" controller_id="FollowPath" goal_checker_id="goal_checker"/>
+      </PipelineSequence>
+    </WalkerGoalScope>
+  </BehaviorTree>
+</root>

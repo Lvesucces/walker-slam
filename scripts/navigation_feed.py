@@ -33,9 +33,12 @@ WAIT_REASONS = {
 }
 
 
-def read_sample(root=ROOT,now=None):
+def read_sample(root=ROOT,now=None,*,preview_candidate=False):
     def read(name):return json.loads((root/'.runtime'/name).read_text())
     sample=read('navigation-control-sample.json');session=read('navigation-session.json');loc=read('localization-status.json')
+    if preview_candidate and sample.get('backend') == 'nav2' and sample.get('preview_candidate') is True:
+        sample['valid'] = True
+        sample['control'] = sample.get('candidate_control')
     now=time.time() if now is None else now
     profile=validate_profile(json.loads((root/'config/navigation.json').read_text()))
     if (any(sample.get(k)!=session.get(k) for k in IDENTITY) or session.get('desired')!='preview'

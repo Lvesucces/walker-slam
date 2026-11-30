@@ -1,0 +1,5 @@
+<root main_tree_to_execute="Unsupported">
+  <BehaviorTree ID="Unsupported">
+    <AlwaysFailure/>
+  </BehaviorTree>
+</root>

@@ -1,12 +1,18 @@
 <?xml version="1.0"?>
 <package format="3">
   <name>walker_navigation</name><version>0.1.0</version>
-  <description>Non-actuating navigation preview and immutable map editing</description>
+  <description>Walker native Nav2 navigation, preview and project-private control proposals</description>
   <maintainer email="workspace@localhost.local">Walker workspace</maintainer><license>Apache-2.0</license>
   <buildtool_depend>ament_cmake</buildtool_depend><buildtool_depend>ament_cmake_python</buildtool_depend>
   <depend>rclcpp</depend><depend>rclpy</depend><depend>nav2_smac_planner</depend><depend>nav2_mppi_controller</depend>
   <depend>nav2_costmap_2d</depend><depend>nav2_util</depend><depend>tf2_geometry_msgs</depend>
   <depend>ompl</depend>
+  <depend>nav2_core</depend><depend>nav2_behavior_tree</depend><depend>behaviortree_cpp_v3</depend>
+  <depend>pluginlib</depend><depend>std_msgs</depend>
+  <exec_depend>action_msgs</exec_depend><exec_depend>lifecycle_msgs</exec_depend><exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>nav2_planner</exec_depend><exec_depend>nav2_controller</exec_depend>
+  <exec_depend>nav2_bt_navigator</exec_depend><exec_depend>nav2_lifecycle_manager</exec_depend>
+  <exec_depend>ament_index_python</exec_depend><exec_depend>python3-yaml</exec_depend>
   <depend>nav_msgs</depend><depend>visualization_msgs</depend><depend>sensor_msgs</depend>
   <export><build_type>ament_cmake</build_type></export>
 </package>

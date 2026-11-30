@@ -1,0 +1,8 @@
+<library path="walker_native_plugins">
+  <class name="walker_navigation::ForwardController" type="walker_navigation::ForwardController" base_class_type="nav2_core::Controller">
+    <description>Forward-only MPPI with same-solve trajectory and expiring control provenance.</description>
+  </class>
+  <class name="walker_navigation::GoalAnchoredSmac" type="walker_navigation::GoalAnchoredSmac" base_class_type="nav2_core::GlobalPlanner">
+    <description>Smac Hybrid-A* with a footprint-checked forward-only terminal connection to the requested pose.</description>
+  </class>
+</library>

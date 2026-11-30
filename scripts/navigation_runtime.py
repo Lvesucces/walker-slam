@@ -68,8 +68,8 @@ def status(root,manager):
 def invalidate(root,manager,reason='上游定位正在切换'):
     """Caller already holds lifecycle.lock. Never stops any upstream process."""
     root=Path(root)
-    if manager.running('navigation'):manager.stop('navigation')
     (root/'.runtime/navigation-session.json').unlink(missing_ok=True)
+    if manager.running('navigation'):manager.stop('navigation')
     atomic(root/'.runtime/navigation-status.json',dict(state='stopped',path_valid=False,local_trajectory_valid=False,coverage_sufficient=False,
         execution_available=False,reason=reason,updated_at=time.time()))
 
