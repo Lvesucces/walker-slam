@@ -100,4 +100,7 @@ def build_sample(*,status,session,now,proposal,epoch,pose,path,fresh,producer_id
     expires=min(proposal['at']+CONTROL_TTL,proposal['input_stamp']+INPUT_MAX_AGE)
     if not proposal['at']<=now<expires:return reject('局部控制或本轮感知数据已过期',waitable=True)
     out.update(valid=True,waitable=False,control=control,sample_id=proposal['id'],expires_at=expires)
+    lvy=proposal.get('lateral_vy')
+    if number(lvy) and abs(float(lvy))<=.12:
+        out['lateral_vy']=float(lvy)
     return out

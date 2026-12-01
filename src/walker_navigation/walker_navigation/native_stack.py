@@ -40,7 +40,7 @@ def stack_parameters(profile, namespace, instance_id, tree_dir, use_sim_time=Fal
         params = dict(global_frame="walker_map" if local else "walker_prior_map",
                       robot_base_frame="walker_nav_base", rolling_window=local,
                       update_frequency=10.0 if local else 2.0, publish_frequency=2.0,
-                      always_send_full_costmap=True, resolution=.05, track_unknown_space=True, transform_tolerance=.3,
+                      always_send_full_costmap=True, resolution=.05, track_unknown_space=True, transform_tolerance=.95,
                       footprint=json.dumps(footprint(profile)), footprint_padding=0.,
                       plugins=["static_layer", "evidence", "inflation_layer"],
                       static_layer=dict(plugin="nav2_costmap_2d::StaticLayer",
@@ -49,7 +49,8 @@ def stack_parameters(profile, namespace, instance_id, tree_dir, use_sim_time=Fal
                       evidence=dict(plugin="walker_navigation::EvidenceLayer",
                                     topic=namespace + ("/local_obstacles" if local else "/global_obstacles")),
                       inflation_layer=dict(plugin="nav2_costmap_2d::InflationLayer",
-                                           inflation_radius=3., cost_scaling_factor=3.))
+                                           inflation_radius=(.50 if local else 3.),
+                                           cost_scaling_factor=(5. if local else 3.)))
         if local:
             params.update(width=int(size), height=int(size))
         put(f"{name}/{name}", **params)
@@ -69,22 +70,22 @@ def stack_parameters(profile, namespace, instance_id, tree_dir, use_sim_time=Fal
                               required_movement_radius=.10, movement_time_allowance=recovery_seconds),
         goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", stateful=False,
                           xy_goal_tolerance=m["goal_position_tolerance"], yaw_goal_tolerance=m["goal_yaw_tolerance"]),
-        FollowPath=dict(plugin="walker_navigation::ForwardController", instance_id=instance_id,
-                        profile_motion=json.dumps(motion), model_dt=.1, time_steps=30, batch_size=256,
-                        iteration_count=2, retry_attempt_limit=0, motion_model="Ackermann",
+        FollowPath=dict(plugin="walker_navigation::ForwardController", instance_id=instance_id, transform_tolerance=.95,
+                        profile_motion=json.dumps(motion), model_dt=.1, time_steps=20, batch_size=256,
+                        iteration_count=2, retry_attempt_limit=1, motion_model="Ackermann",
                         vx_min=0., vx_max=m["max_speed"], wz_max=m["max_yaw_rate"], vy_max=0.,
                         vx_std=min(m["max_speed"]*.4, m["max_acceleration"]*.1),
-                        wz_std=min(m["max_yaw_rate"]*.5, m["max_yaw_acceleration"]*.1,
-                                   m["max_acceleration"]*.1/m["min_turning_radius"]),
+                        wz_std=min(m["max_yaw_rate"]*.5, m["max_yaw_acceleration"]*.2),
                         gamma=.00001, prune_distance=profile["observation"]["window_m"]/2,
                         AckermannConstraints=dict(min_turning_r=m["min_turning_radius"]),
                         critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
                                  "PathFollowCritic", "PathAlignCritic", "PathAngleCritic", "PreferForwardCritic"],
-                        CostCritic=dict(consider_footprint=True), GoalCritic=dict(threshold_to_consider=.35),
-                        PathAlignCritic=dict(offset_from_furthest=2, threshold_to_consider=.25),
-                        PathFollowCritic=dict(offset_from_furthest=3, threshold_to_consider=.35),
-                        PathAngleCritic=dict(max_angle_to_furthest=.1, threshold_to_consider=.25)))
-    put("bt_navigator", global_frame="walker_prior_map", robot_base_frame="walker_nav_base",
+                        CostCritic=dict(consider_footprint=True, cost_weight=1.5),
+                        GoalCritic=dict(threshold_to_consider=.35),
+                        PathAlignCritic=dict(offset_from_furthest=2, threshold_to_consider=.25, cost_weight=20.),
+                        PathFollowCritic=dict(offset_from_furthest=3, threshold_to_consider=.35, cost_weight=10.),
+                        PathAngleCritic=dict(max_angle_to_furthest=.45, threshold_to_consider=.25)))
+    put("bt_navigator", global_frame="walker_prior_map", robot_base_frame="walker_nav_base", transform_tolerance=.95,
         odom_topic=namespace + "/odom", bt_loop_duration=10, default_server_timeout=300,
         walker_recovery_seconds=recovery_seconds,
         default_nav_to_pose_bt_xml=str(tree_dir / "navigate.xml"),
@@ -133,9 +134,14 @@ class NativeStack:
             file.write_text(yaml.safe_dump(params, allow_unicode=True))
             def locate(package, program):
                 return Path(get_package_prefix(package)) / "lib" / package / program
-            for command in self.commands(file, locate):
+            child_env = dict(os.environ, OMP_NUM_THREADS="1")
+            for idx, command in enumerate(self.commands(file, locate)):
+                if idx > 0:
+                    time.sleep(0.4)
+                niceness = 15 if "planner_server" in Path(command[0]).name else 5
                 self.children.append(subprocess.Popen(
-                    [sys.executable, "-m", "walker_navigation.native_child", str(os.getpid()), *command]))
+                    [sys.executable, "-m", "walker_navigation.native_child", str(os.getpid()), *command],
+                    env=child_env, preexec_fn=(lambda n=niceness: os.nice(n))))
             self.check()
         except BaseException:
             self.close()

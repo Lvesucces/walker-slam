@@ -25,7 +25,7 @@ class NativeStackTests(unittest.TestCase):
     def test_controller_and_costmap_use_profile(self):
         c = self.settings("controller_server")
         self.assertEqual(c["FollowPath"]["vx_max"], self.p["motion"]["max_speed"])
-        self.assertEqual(c["FollowPath"]["model_dt"] * c["FollowPath"]["time_steps"], 3.)
+        self.assertEqual(c["FollowPath"]["model_dt"] * c["FollowPath"]["time_steps"], 2.)
         self.assertEqual(c["goal_checker"]["xy_goal_tolerance"], self.p["motion"]["goal_position_tolerance"])
         local = self.settings("local_costmap/local_costmap")
         self.assertTrue(local["rolling_window"])

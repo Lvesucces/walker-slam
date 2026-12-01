@@ -13,12 +13,15 @@ from nav2_msgs.action import ComputePathToPose, NavigateToPose
 from nav_msgs.msg import OccupancyGrid, Path
 from rclpy.qos import DurabilityPolicy, QoSProfile
 from rclpy.action import ActionClient
+from geometry_msgs.msg import Point
 from std_msgs.msg import String
+from visualization_msgs.msg import Marker, MarkerArray
 
 from .native_session import ActionSlot, ActionTimeout, CycleGate, ExecutionLease
 from .native_stack import NativeStack
-from .nav2_observations import Nav2Observations
+from .nav2_observations import Nav2Observations, measured_twist
 from .node import Navigation, planar, stamp
+from .geometry import footprint, transformed
 from .pipeline import to_prior
 from .replanning import arrived
 from .state import CONTROL_TTL, INPUT_MAX_AGE, LOCAL_COMPUTE_BUDGET
@@ -43,7 +46,7 @@ class NativeNavigation(Navigation):
     def __init__(self, args):
         super().__init__(args)
         self.instance = str(uuid.uuid4())
-        self.nav2_observations = None if self.state.profile['missing'] else Nav2Observations(self, NAMESPACE)
+        self.nav2_observations = None if self.state.profile['missing'] else Nav2Observations(self, NAMESPACE, confirmation_scans=1, global_memory_s=1.0)
         self.execution_lease = ExecutionLease(self.runtime)
         self.gate = CycleGate(self.instance, self.profile['motion'])
         self.actions = ActionSlot()
@@ -55,6 +58,13 @@ class NativeNavigation(Navigation):
         self.grid_transforms = deque(maxlen=24)
         self.last_cycle = None
         self.checked = None
+        self.near_probes = []
+        self.near_blocked = False
+        self._near_cache_key = None
+        self._near_cache = dict(valid=True, reason='no_near_path', probe_poses=[])
+        self._vy_filt = 0.0
+        self._vy_int = 0.0
+        self._vy_last_t = None
         self.lifecycle_clients = {name: self.create_client(GetState, NAMESPACE+'/'+name+'/get_state')
                                   for name in ('planner_server', 'controller_server', 'bt_navigator')}
         self.lifecycle_requests = {}
@@ -141,6 +151,12 @@ class NativeNavigation(Navigation):
         self.completed = False
         self.retry_at = 0.
         self.execution_id = None
+        self.near_probes = []
+        self.near_blocked = False
+        self._near_cache_key = None
+        self._vy_filt = 0.0
+        self._vy_int = 0.0
+        self._vy_last_t = None
         self.state.invalidate('导航任务已切换')
         self.clear()
         self.gate.reset(self.get_clock().now().nanoseconds)
@@ -180,10 +196,21 @@ class NativeNavigation(Navigation):
             return
         now = self.now()
         if not self.gate.accept(cycle, now):
-            self.withdraw('局部暂时没有可行速度，停车等待下一轮' if cycle.get('state') == 'waiting' else '等待当前路线的新鲜局部控制')
+            if cycle.get('state') == 'waiting':
+                self.withdraw('局部暂时没有可行速度，停车等待下一轮')
+            elif (self.near_blocked or self.state.local_valid_until is None
+                    or now >= self.state.local_valid_until):
+                self.withdraw('等待当前路线的新鲜局部控制')
             return
         self.last_cycle = cycle
         self.apply_cycle(now)
+
+    def _cached_near_path(self, now):
+        key = (self.nav2_observations.published_ns, self.path_stamp)
+        if key != self._near_cache_key:
+            self._near_cache = self.nav2_observations.check_near_path(self.path, now, lookahead_m=2.0)
+            self._near_cache_key = key
+        return self._near_cache
 
     def apply_cycle(self, now):
         cycle = self.last_cycle
@@ -198,12 +225,22 @@ class NativeNavigation(Navigation):
         if self.checked == sample_key:
             return
         check = self.nav2_observations.check_trajectory(cycle['trajectory'], now, frame='walker_map')
-        if not check['valid']:
+        if not check['valid'] and check.get('reason') != 'insufficient_forward_observations':
             self.withdraw(check['reason'])
             return
-        if self.velocity is None or not self.motion_compatible:
-            self.withdraw(self.velocity_reason or '等待当前速度与前进模型相符')
+        near = self._cached_near_path(now)
+        self.near_probes = near.get('probe_poses', [])
+        self.near_blocked = not near['valid']
+        if not near['valid']:
+            self.withdraw(near['reason'])
             return
+        twist = measured_twist(self.base_history, self.pose_stamp) if self.pose_stamp is not None else None
+        if twist is not None:
+            vx_m, vy_m, wz_m = twist
+            motion = self.profile['motion']
+            if vx_m < -0.08 or abs(vy_m) > 0.25 or abs(wz_m) > motion['max_yaw_rate'] + 0.30:
+                self.withdraw(self.velocity_reason or '实测大幅倒退、侧滑或转向超出前进模型')
+                return
         if self.nav2_observations.correction is None:
             self.withdraw('等待地图与里程计的标定变换')
             return
@@ -220,14 +257,92 @@ class NativeNavigation(Navigation):
         self.local_stamp = str(cycle['stamp_ns'])
         self.state.local_result_at = sent
         self.state.local_valid_until = min(sent+CONTROL_TTL, observed+INPUT_MAX_AGE)
-        self.state.reason = ('Nav2 正在跟踪当前路线' if cycle['control'][0] > 1e-4
+        v0, w0 = float(cycle['control'][0]), float(cycle['control'][1])
+        ctrl = [v0, w0]
+        if v0 > 1e-4:
+            swept_arc = sum(math.dist(a[:2], b[:2]) for a, b in zip(poses, poses[1:]))
+            motion = self.profile['motion']
+            min_cruise = min(0.20, float(motion['max_speed']))
+            if swept_arc >= 0.15 and v0 < min_cruise:
+                # Use multi-step geometric curvature over the first ~0.45 m of the
+                # validated rollout rather than single-step w0/v0, which amplifies
+                # small MPPI startup noise into a sharp initial swerve.
+                arc = 0.0
+                target_pose = poses[-1]
+                for prev_p, next_p in zip(poses, poses[1:]):
+                    arc += math.dist(prev_p[:2], next_p[:2])
+                    target_pose = next_p
+                    if arc >= 0.45:
+                        break
+                p0 = poses[0]
+                dx = target_pose[0] - p0[0]
+                dy = target_pose[1] - p0[1]
+                c0, s0 = math.cos(p0[2]), math.sin(p0[2])
+                lx = c0 * dx + s0 * dy
+                ly = -s0 * dx + c0 * dy
+                dist2 = lx * lx + ly * ly
+                dyaw = math.atan2(math.sin(target_pose[2] - p0[2]), math.cos(target_pose[2] - p0[2]))
+                kappa_pp = (2.0 * ly / dist2) if dist2 > 1e-4 else 0.0
+                kappa_yaw = dyaw / max(arc, 0.15)
+                kappa = 0.5 * (kappa_pp + kappa_yaw)
+                max_k = 1.0 / float(motion['min_turning_radius'])
+                kappa = max(-max_k, min(max_k, kappa))
+                tv = min_cruise
+                tw = max(-float(motion['max_yaw_rate']), min(float(motion['max_yaw_rate']), kappa * tv))
+                ctrl = [tv, tw]
+        self.state.reason = ('Nav2 正在跟踪当前路线' if ctrl[0] > 1e-4
                              else '局部控制为零，等待下一轮观测')
         self.state.result.update(state='preview_ready', path_valid=bool(self.path), local_trajectory_valid=True,
                                  coverage_sufficient=check['coverage_sufficient'], reason=self.state.reason)
+        lateral_vy = self._compute_lateral_vy(now, ctrl[0], twist)
         self.control_proposal = dict(id=sample_id, at=sent, input_stamp=observed,
-                                     epoch=self.state.epoch, control=cycle['control'])
+                                     epoch=self.state.epoch, control=ctrl, lateral_vy=lateral_vy)
         if first:
             self.publish_path('local_trajectory', poses, cycle['stamp_ns'])
+
+    def _path_cross_track_error(self):
+        # Signed lateral offset of current prior_pose in path-tangent frame
+        # (>0 means robot is to the LEFT of the blue line).
+        if not self.path or len(self.path) < 2 or not self.prior_pose:
+            return 0.0
+        px, py = float(self.prior_pose['position'][0]), float(self.prior_pose['position'][1])
+        best_d2 = math.inf
+        best_e = 0.0
+        for a, b in zip(self.path, self.path[1:]):
+            ax, ay = a[0], a[1]
+            sx, sy = b[0] - ax, b[1] - ay
+            seg2 = sx * sx + sy * sy
+            if seg2 < 1e-8:
+                continue
+            u = max(0.0, min(1.0, ((px - ax) * sx + (py - ay) * sy) / seg2))
+            qx, qy = ax + u * sx, ay + u * sy
+            dx, dy = px - qx, py - qy
+            d2 = dx * dx + dy * dy
+            if d2 < best_d2:
+                best_d2 = d2
+                seg_len = math.sqrt(seg2)
+                best_e = (-sy * dx + sx * dy) / seg_len
+        return best_e
+
+    def _compute_lateral_vy(self, now, vx_cmd, twist):
+        # Closed-loop lateral drift cancellation + blue-line cross-track trim.
+        # Only active during forward walking; never sidesteps while stopped/holding.
+        if vx_cmd <= 0.05 or not self.path or not self.prior_pose:
+            self._vy_last_t = None
+            return 0.0
+        dt = 0.1 if self._vy_last_t is None else max(0.02, min(0.30, now - self._vy_last_t))
+        self._vy_last_t = now
+        if twist is not None:
+            vx_m, vy_m, _ = twist
+            # 0.45 s LPF rejects 1.22 Hz bipedal hip sway and isolates DC lateral drift.
+            alpha = dt / (0.30 + dt)
+            self._vy_filt += alpha * (float(vy_m) - self._vy_filt)
+            if vx_m > 0.08 and abs(vy_m) < 0.18:
+                self._vy_int = max(-0.08, min(0.08, self._vy_int - 0.95 * self._vy_filt * dt))
+        e_lat = self._path_cross_track_error()
+        # Combine learned drift offset with proportional pull back onto the blue line.
+        vy_cmd = self._vy_int - 0.30 * e_lat
+        return float(max(-0.10, min(0.10, vy_cmd)))
 
     def restart_stack(self, reason, *, failed_current):
         # Dropping the action handle would leave the previous controller alive.
@@ -307,6 +422,13 @@ class NativeNavigation(Navigation):
         now = self.now()
         self.state.observe(now, self.pose_stamp, self.cloud_stamp, self.localization_valid())
         self.nav2_observations.update(now)
+        if self.path and self.nav2_observations.fresh(now):
+            near_now = self._cached_near_path(now)
+            self.near_probes = near_now.get('probe_poses', [])
+            self.near_blocked = not near_now['valid']
+        else:
+            self.near_probes = []
+            self.near_blocked = False
         obs = self.nav2_observations
         if obs.published_ns is not None and obs.correction is not None:
             if self.grid_transforms and obs.published_ns < self.grid_transforms[-1][0]:
@@ -314,8 +436,11 @@ class NativeNavigation(Navigation):
             if not self.grid_transforms or self.grid_transforms[-1][0] != obs.published_ns:
                 self.grid_transforms.append((obs.published_ns, tuple(obs.correction)))
         mode = self.session['desired']
+        obs_ok = self.nav2_observations.fresh(now)
+        if not obs_ok and self.actions.key is not None and self.localization_valid() and self.nav2_observations.scan_ns is not None:
+            obs_ok = 0. <= now - self.nav2_observations.scan_ns / 1e9 < 2.5
         ready = (not self.stop_requested and not self.geometry_error and not self.state.profile['missing']
-                 and self.nav2_observations.fresh(now))
+                 and obs_ok)
         trial = self.execution_lease.current(self.session, time.time()) if mode == 'preview' else None
         key = (self.last_command, mode, trial) if ready and self.goal and mode in ('plan','preview') else None
         if key != self.wanted:
@@ -348,6 +473,38 @@ class NativeNavigation(Navigation):
         self.actions.start(key, client, goal)
         self.execution_id = trial
         self.withdraw('Nav2 正在规划', 'planning')
+
+    def publish_footprints(self, status):
+        delete = Marker()
+        delete.action = Marker.DELETEALL
+        markers = [delete]
+        ns = str(self.get_clock().now().nanoseconds)
+        self.footprint_stamp = ns
+        if self.prior_pose and self.state.fresh(self.now()) and not self.state.profile['missing']:
+            vertices = footprint(self.profile)
+            def make_marker(idx, pose, namespace, r, g, b):
+                m = Marker()
+                m.header = self.header('walker_prior_map', ns)
+                m.id = idx
+                m.ns = namespace
+                m.type = Marker.LINE_STRIP
+                m.action = Marker.ADD
+                m.pose.orientation.w = 1.
+                m.scale.x = .025
+                m.color.a = 1.
+                m.color.r = r
+                m.color.g = g
+                m.color.b = b
+                m.lifetime.nanosec = 500000000
+                poly = transformed(vertices, pose)
+                m.points = [Point(x=float(x), y=float(y), z=0.) for x, y in poly + [poly[0]]]
+                return m
+            markers.append(make_marker(0, planar(self.prior_pose), 'current_rig', .1, .75, .7))
+            probe_ns = 'near_probe_blocked' if self.near_blocked else 'near_probe_ok'
+            pr, pg, pb = (.95, .25, .2) if self.near_blocked else (.1, .75, .55)
+            for idx, pose in enumerate(self.near_probes[:10], start=1):
+                markers.append(make_marker(idx, pose, probe_ns, pr, pg, pb))
+        self.pubs['footprint'].publish(MarkerArray(markers=markers))
 
     def close(self):
         # Revoke the on-disk authorization before waiting for lifecycle shutdown.

@@ -1,6 +1,8 @@
 #include "nav2_evidence_layer.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
+#include <nav2_costmap_2d/costmap_layer.hpp>
 #include <nav2_costmap_2d/cost_values.hpp>
 #include <pluginlib/class_list_macros.hpp>
 
@@ -36,6 +38,7 @@ void EvidenceLayer::onInitialize() {
 void EvidenceLayer::reset() {
   std::lock_guard<std::mutex> guard(lock_);
   pending_.reset();
+  static_baseline_.clear();
   applied_.store(0);
 }
 
@@ -50,6 +53,38 @@ void EvidenceLayer::updateBounds(double, double, double, double * minx, double *
 }
 
 void EvidenceLayer::updateCosts(nav2_costmap_2d::Costmap2D & master, int x0, int y0, int x1, int y1) {
+  // On non-rolling costmaps (global_costmap), StaticLayer only copies static_map
+  // once when a new map arrives, so expired dynamic obstacles and prior inflation
+  // would otherwise stick in master forever. Capture the pristine StaticLayer map
+  // on the first full-size tick (before EvidenceLayer or InflationLayer ever
+  // writes to master) and restore it before stamping only current fresh evidence.
+  if (!layered_costmap_->isRolling()) {
+    const size_t stride = master.getSizeInCellsX();
+    const size_t total = stride * master.getSizeInCellsY();
+    unsigned char * dst = master.getCharMap();
+    if (dst && total > 0) {
+      if (static_baseline_.size() != total) {
+        bool has_static = false;
+        for (size_t k = 0; k < total; ++k) {
+          if (dst[k] == nav2_costmap_2d::FREE_SPACE || dst[k] == nav2_costmap_2d::LETHAL_OBSTACLE) {
+            has_static = true;
+            break;
+          }
+        }
+        if (has_static) {
+          static_baseline_.assign(dst, dst + total);
+        }
+      } else {
+        const size_t width = size_t(std::max(0, x1 - x0));
+        if (width > 0) {
+          for (int j = y0; j < y1; ++j) {
+            std::memcpy(dst + size_t(j) * stride + size_t(x0),
+                        static_baseline_.data() + size_t(j) * stride + size_t(x0), width);
+          }
+        }
+      }
+    }
+  }
   Grid::ConstSharedPtr grid;
   {std::lock_guard<std::mutex> guard(lock_); grid = pending_;}
   const int64_t stamp = grid ? rclcpp::Time(grid->header.stamp).nanoseconds() : 0;

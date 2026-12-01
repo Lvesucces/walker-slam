@@ -22,6 +22,7 @@ private:
   using Grid = nav_msgs::msg::OccupancyGrid;
   std::mutex lock_;
   std::vector<unsigned char> raw_costs_;
+  std::vector<unsigned char> static_baseline_;
   Grid::ConstSharedPtr pending_;
   std::atomic<int64_t> applied_{0};
   rclcpp::Subscription<Grid>::SharedPtr subscription_;

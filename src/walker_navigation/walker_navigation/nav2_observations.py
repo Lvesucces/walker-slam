@@ -282,7 +282,7 @@ class Nav2Observations:
         self.correction = correction_for(self.base, planar(n.prior_pose))
         self.view.observe(points, imu_pose, n.base_pose, n.profile)
         self.local = rolling_grid(self.local, n.profile, n.grid['resolution'], self.base)
-        self.local.update(points, n.base_pose, IDENTITY, n.base_pose, stamp)
+        self.local.update(points, n.base_pose, IDENTITY, n.base_pose, stamp, height_transform=(n.transforms.get(ns) or getattr(n, 'last_transform', None)))
         if self.scan_ns is None or (ns-self.scan_ns)/1e9 > self.max_hit_gap:
             self.counts.fill(0)
         hits = n.direct_obstacles.last_seen == stamp
@@ -353,6 +353,54 @@ class Nav2Observations:
         self.output.pose(self.base, self.correction, measured_twist(n.base_history, stamp), ns)
         self.published_ns = ns
 
+    def check_near_path(self, path, now, lookahead_m=2.0, probe_spacing=0.35):
+        """Immediate 1-frame live-obstacle check along the next ~2 m of the active blue path."""
+        if (not path or self.local_map is None or self.correction is None
+                or self.base is None or not self.fresh(now)):
+            return dict(valid=True, reason='no_near_path', probe_poses=[])
+        limit = min(float(lookahead_m), max(0.5, self.local_map['width'] * self.local_map['resolution'] / 2.0 - 0.5))
+        cur = to_prior(self.base, self.correction)
+        idx = min(range(len(path)), key=lambda i: math.hypot(path[i][0] - cur[0], path[i][1] - cur[1]))
+        near_prior = [path[idx]]
+        acc = 0.0
+        for i in range(idx + 1, len(path)):
+            a, b = path[i - 1], path[i]
+            seg = math.hypot(b[0] - a[0], b[1] - a[1])
+            if acc + seg >= limit:
+                if seg > 1e-6:
+                    t = (limit - acc) / seg
+                    near_prior.append([
+                        a[0] + t * (b[0] - a[0]),
+                        a[1] + t * (b[1] - a[1]),
+                        wrap(a[2] + t * wrap(b[2] - a[2])),
+                    ])
+                break
+            near_prior.append(b)
+            acc += seg
+        # Subsample circular probe centers every ~probe_spacing along the 2 m arc for 2D display
+        probes = []
+        next_d = probe_spacing
+        d_acc = 0.0
+        for i in range(1, len(near_prior)):
+            a, b = near_prior[i - 1], near_prior[i]
+            seg = math.hypot(b[0] - a[0], b[1] - a[1])
+            while seg > 1e-6 and d_acc + seg >= next_d:
+                t = (next_d - d_acc) / seg
+                probes.append([
+                    a[0] + t * (b[0] - a[0]),
+                    a[1] + t * (b[1] - a[1]),
+                    wrap(a[2] + t * wrap(b[2] - a[2])),
+                ])
+                next_d += probe_spacing
+            d_acc += seg
+        if len(near_prior) >= 2 and (not probes or math.hypot(near_prior[-1][0] - probes[-1][0], near_prior[-1][1] - probes[-1][1]) > 0.15):
+            probes.append(near_prior[-1])
+        near_local = [to_local(p, self.correction) for p in near_prior]
+        checked = check_sweep(near_local, self.local_map, self.node.profile)
+        if not checked['valid']:
+            return dict(valid=False, reason='前方 2 m 路线出现突发障碍，零速等待重规划', probe_poses=probes)
+        return dict(valid=True, reason='near_path_clear', probe_poses=probes)
+
     def coverage_sufficient(self, trajectory, now, frame=PRIOR):
         return self.check_trajectory(trajectory, now, frame)['coverage_sufficient']
 
@@ -374,8 +422,11 @@ class Nav2Observations:
                 local = [to_local(p, self.correction) for p in local]
             # MPPI may return its first predicted step. Include the measured start.
             resolution = self.node.grid['resolution']
-            if (math.dist(self.base[:2], local[0][:2]) > resolution or
-                    abs(wrap(self.base[2]-local[0][2])) > .1):
+            # Allow normal forward/turning displacement during 0.2-0.4 s sensor/controller
+            # pipeline latency (0.25 m/s * 0.4 s = 0.10 m). self.base is still prepended
+            # below for the full collision sweep so no safety margin is relaxed.
+            if (math.dist(self.base[:2], local[0][:2]) > max(resolution, 0.18) or
+                    abs(wrap(self.base[2]-local[0][2])) > 0.25):
                 return dict(out, reason='trajectory_start_mismatch')
             motion = self.node.profile['motion']
             # The native controller's 30 × 0.1 s horizon also bounds the

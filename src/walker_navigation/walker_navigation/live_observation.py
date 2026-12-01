@@ -16,7 +16,13 @@ class LiveVolume:
     def recenter(self,pose):
         p=self.profile;o=p['observation'];g=p['geometry'];r=o['voxel_resolution'];margin=g['margin']+p['ground']['tolerance']
         width=math.ceil(o['window_m']/r);depth=math.ceil((g['z_max']-g['z_min']+2*margin)/r)
-        dz=round((float(pose['position'][2])-float(p['ground']['local_z']))/r)*r
+        raw_dz=float(pose['position'][2])-float(p['ground']['local_z'])
+        # Hysteresis: gait bob (a few cm) must not flip the quantized z origin on
+        # every scan, which would rebuild/copy the whole volume and starve the
+        # local planner. Only follow drift once it moves a full voxel away.
+        dz=getattr(self,'dz',None)
+        if dz is None or abs(raw_dz-dz)>r:
+            dz=round(raw_dz/r)*r;self.dz=dz
         origin=[math.floor(v/r+1e-9)*r-width//2*r for v in pose['position'][:2]]+[p['ground']['local_z']+dz+g['z_min']-margin]
         if self.grid is not None and all(abs(a-b)<1e-8 for a,b in zip(origin,self.grid.origin)):return
         new=ObservationGrid(origin,[width,width,depth],r,max_voxels=o['max_voxels']);old=self.grid
@@ -117,27 +123,50 @@ class DirectObstacleGrid:
         self.last_seen.fill(-math.inf)
         self.has_updates=False
 
-    def update(self,points,base,transform,prior_pose,stamp):
+    @staticmethod
+    def _is_non_identity(tf):
+        if tf is None:
+            return False
+        pos = tf.get('position', (0., 0., 0.))
+        rot = tf.get('rotation', (0., 0., 0., 1.))
+        return (any(abs(float(v)) > 1e-9 for v in pos) or
+                any(abs(float(v)) > 1e-9 for v in rot[:3]) or
+                abs(abs(float(rot[3])) - 1.) > 1e-9)
+
+    def update(self,points,base,transform,prior_pose,stamp,*,height_transform=None):
         if len(points)>self.profile['observation']['max_points']:raise ValueError('Point budget exceeded')
         pts=np.asarray(points,dtype=float).reshape(-1,3)
         if not len(pts):return
         valid=np.isfinite(pts).all(axis=1)
+        ht = height_transform if height_transform is not None else transform
+        use_prior_height = ('obstacle_min_height' in self.profile['ground']
+                            and 'prior_z' in self.profile['ground']
+                            and self._is_non_identity(ht))
+        h_pts = None
         if 'obstacle_min_height' in self.profile['ground']:
-            lo,hi=obstacle_height_bounds(self.profile,'local')
-            dz=float(base['position'][2])-float(self.profile['ground']['local_z'])
-            # Follow current base.z so slow FAST-LIO odom.z drift cannot lift flat
-            # floor into obstacle height, and add conservative far-range slope pad
-            # (~1.7 deg beyond 1.5 m) to reject walking pitch ripples on far floor.
-            dist_xy=np.hypot(pts[:,0]-float(base['position'][0]),pts[:,1]-float(base['position'][1]))
-            slope_pad=np.maximum(0.,dist_xy-1.5)*0.03
-            valid&=(pts[:,2]>=lo+dz+slope_pad)&(pts[:,2]<=hi+dz)
+            if use_prior_height:
+                # Filter obstacle height in the level walker_prior_map frame so
+                # FAST-LIO world-frame initialization tilt and odom_z drift cannot
+                # lift flat floor into obstacle height.
+                h_pts = pts @ rotation(ht['rotation']).T + np.asarray(ht['position'])
+                lo, hi = obstacle_height_bounds(self.profile, 'prior')
+                valid &= (h_pts[:, 2] >= lo) & (h_pts[:, 2] <= hi)
+            else:
+                lo,hi=obstacle_height_bounds(self.profile,'local')
+                dz=float(base['position'][2])-float(self.profile['ground']['local_z'])
+                dist_xy=np.hypot(pts[:,0]-float(base['position'][0]),pts[:,1]-float(base['position'][1]))
+                slope_pad=np.maximum(0.,dist_xy-1.5)*0.03
+                valid&=(pts[:,2]>=lo+dz+slope_pad)&(pts[:,2]<=hi+dz)
         body=(pts-np.asarray(base['position']))@rotation(base['rotation'])
         for box in verified_boxes(self.profile['geometry'].get('self_boxes',[])):
             valid&=~((body>=box['min']).all(axis=1)&(body<=box['max']).all(axis=1))
         pts=pts[valid]
         self.has_updates=True
         if not len(pts):return
-        prior_pts=pts@rotation(transform['rotation']).T+np.asarray(transform['position'])
+        if h_pts is not None and ht is transform:
+            prior_pts = h_pts[valid]
+        else:
+            prior_pts = pts@rotation(transform['rotation']).T+np.asarray(transform['position'])
         half=self.profile['observation']['window_m']/2.
         px,py=float(prior_pose['position'][0]),float(prior_pose['position'][1])
         in_win=(np.abs(prior_pts[:,0]-px)<=half)&(np.abs(prior_pts[:,1]-py)<=half)

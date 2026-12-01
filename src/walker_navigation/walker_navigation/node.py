@@ -83,7 +83,7 @@ class Navigation(Node):
         self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='navigation-compute');self.future=None;self.job=None;self.native=NativeWorker(self.root)
         self.primitive=None;self.preparation=None;self.preparation_error=None;self.volume=None;self.last_command=None;self.completed_command=None;self.need_global=False
         self.path=[];self.path_stamp=None;self.local_stamp=None;self.footprint_stamp=None;self.local_candidate=[];self.local_transform=None;self.local_grid=None;self.coverage_grid=None
-        self.pairs=PairQueue(capacity=3);self.pending_pair=None;self.transforms={};self.poses=deque(maxlen=200);self.imus=deque(maxlen=2000);self.raw=deque(maxlen=4)
+        self.pairs=PairQueue(capacity=6);self.pending_pair=None;self.transforms={};self.poses=deque(maxlen=200);self.imus=deque(maxlen=2000);self.raw=deque(maxlen=4)
         self.base_pose=None;self.prior_pose=None;self.transform=None;self.velocity=None;self.last_pose=None;self.last_local=-1.;self.last_status=-1.;self.stop_requested=False
         self.withdrawn_local_job=None
         self.last_cloud=-1;self.last_obs_stamp=None;self.pose_stamp=None;self.cloud_stamp=None
@@ -181,7 +181,7 @@ class Navigation(Node):
         if msg.header.frame_id!='walker_map':return
         ns=stamp(msg)
         if ns<self.last_cloud-500000000:
-            self.state.invalidate('传感器时钟倒退');self.pairs=PairQueue(capacity=3);self.clear()
+            self.state.invalidate('传感器时钟倒退');self.pairs=PairQueue(capacity=6);self.clear()
             self.pending_pair=None
             self.pose_stamp=self.cloud_stamp=self.consumed_ns=self.grid_stamp=None
             self.base_history.clear()
@@ -252,20 +252,35 @@ class Navigation(Node):
         local_z=self.profile['ground']['local_z']
         z_limit=self.profile['ground']['tolerance']+self.profile['geometry']['margin']
         odom_p=odom.pose.pose.position
-        base_up=rotate(base['rotation'],[0,0,1])
-        tilt_deg=math.degrees(math.acos(max(-1.,min(1.,base_up[2]))))
+        self.last_transform=transform
+        prior_up=rotate(prior['rotation'],[0,0,1])
+        tilt_deg=math.degrees(math.acos(max(-1.,min(1.,prior_up[2]))))
         tf_tilt=abs(rotate(t['rotation'],[0,0,1])[2]-1)
         floor_z=None
+        prior_z=self.profile['ground'].get('prior_z')
+        use_prior_z=prior_z is not None and math.isfinite(prior_z)
         if len(points):
             pts_np=np.asarray(points,dtype=float).reshape(-1,3)
             pts_np=pts_np[np.isfinite(pts_np).all(axis=1)]
             if len(pts_np):
-                d_xy=np.hypot(pts_np[:,0]-odom_p.x,pts_np[:,1]-odom_p.y)
-                bz=base['position'][2]
-                fl=pts_np[(d_xy>=0.5)&(d_xy<=3.0)&(pts_np[:,2]>=bz-0.35)&(pts_np[:,2]<=bz+0.25),2]
-                if len(fl)>=20:
-                    floor_z=float(np.median(fl))
-        z_diff=(base['position'][2]-floor_z) if floor_z is not None else (base['position'][2]-local_z)
+                if use_prior_z:
+                    from .live_observation import rotation as _rot
+                    p_np=pts_np@_rot(transform['rotation']).T+np.asarray(transform['position'])
+                    d_xy=np.hypot(p_np[:,0]-prior['position'][0],p_np[:,1]-prior['position'][1])
+                    bz=prior['position'][2]
+                    fl=p_np[(d_xy>=0.5)&(d_xy<=3.0)&(p_np[:,2]>=bz-0.35)&(p_np[:,2]<=bz+0.25),2]
+                    if len(fl)>=20:
+                        floor_z=float(np.median(fl))
+                else:
+                    d_xy=np.hypot(pts_np[:,0]-odom_p.x,pts_np[:,1]-odom_p.y)
+                    bz=base['position'][2]
+                    fl=pts_np[(d_xy>=0.5)&(d_xy<=3.0)&(pts_np[:,2]>=bz-0.35)&(pts_np[:,2]<=bz+0.25),2]
+                    if len(fl)>=20:
+                        floor_z=float(np.median(fl))
+        if use_prior_z:
+            z_diff=(prior['position'][2]-floor_z) if floor_z is not None else (prior['position'][2]-prior_z)
+        else:
+            z_diff=(base['position'][2]-floor_z) if floor_z is not None else (base['position'][2]-local_z)
         if tilt_deg>12.0 or abs(z_diff)>z_limit:self.geometry_error='地面/底盘高度标定不一致'
         elif tf_tilt>.005:self.geometry_error='地图坐标未保持水平，不能使用二维预览'
         if self.geometry_error:

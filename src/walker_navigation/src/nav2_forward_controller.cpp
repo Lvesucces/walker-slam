@@ -130,18 +130,108 @@ public:
       const auto max_w = std::min(active.w, speed.linear.x / active.radius);
       speed.angular.z = std::clamp(speed.angular.z, -max_w, max_w);
       speed.linear.y = 0.;
-      auto result = opt_->compute(pose, speed, ref, *checker, active, end, true);
       std::vector<core::XY> poly;
       for (const auto & point : cm_->getRobotFootprint()) {poly.push_back({point.x, point.y});}
-      if (poly.size()<3 || result.second.empty()) {throw std::runtime_error("No feasible control");}
-      const double first_v = result.second.front().at(0).get<double>();
-      const double first_w = result.second.front().at(1).get<double>();
-      if (first_v > cap_ || !std::isfinite(first_v) || !std::isfinite(first_w)) {
-        throw std::runtime_error("Control exceeds effective speed limit");
-      }
+      if (poly.size()<3) {throw std::runtime_error("No feasible footprint");}
       // Inflation is a soft optimization cost. The hard sweep uses original lethal
       // and unknown cells, the full padded polygon including its interior and half-cell sampling.
-      core::sweep(result.first, core::expandPolygon(poly, map->getResolution()/2.), core::Grid(*map, evidence_->rawCosts()));
+      const auto expanded_poly = core::expandPolygon(poly, map->getResolution()/2.);
+      const core::Grid sweep_grid(*map, evidence_->rawCosts());
+      std::pair<std::vector<core::Pose>, core::J> result;
+      double first_v = 0., first_w = 0.;
+      bool need_fallback = false;
+      std::string primary_error;
+      try {
+        result = opt_->compute(pose, speed, ref, *checker, active, end, true);
+        if (result.second.empty()) {throw std::runtime_error("No feasible control");}
+        first_v = result.second.front().at(0).get<double>();
+        first_w = result.second.front().at(1).get<double>();
+        if (first_v > cap_ || !std::isfinite(first_v) || !std::isfinite(first_w)) {
+          throw std::runtime_error("Control exceeds effective speed limit");
+        }
+        core::sweep(result.first, expanded_poly, sweep_grid);
+      } catch (const core::RejectedSweep & e) {
+        need_fallback = true;
+        primary_error = e.what();
+      } catch (const std::exception & e) {
+        const std::string msg = e.what();
+        if (msg.find("Optimizer fail") != std::string::npos || msg == "No feasible control") {
+          opt_->reset();
+          need_fallback = true;
+          primary_error = msg;
+        } else {
+          throw;
+        }
+      }
+      if (need_fallback) {
+        // When MPPI's stochastic rollout either fails internally or grazes a tight
+        // bend while the global blue path itself is collision-free, evaluate
+        // deterministic blue-line arcs through the exact same hard core::sweep
+        // before falling back to hold.
+        bool rescued = false;
+        const double x0 = pose.pose.position.x;
+        const double y0 = pose.pose.position.y;
+        const double th0 = tf2::getYaw(pose.pose.orientation);
+        const double c0 = std::cos(th0), s0 = std::sin(th0);
+        const double max_k = 1. / active.radius;
+        const double goal_dist = std::hypot(end[0] - x0, end[1] - y0);
+        const double v_base = std::min({cap_, active.v, std::max(.15, std::min(.20, goal_dist))});
+        if (v_base > 1e-4 && !ref.poses.empty()) {
+          const double lookaheads[3] = {0.45, 0.75, 1.15};
+          const double k_offsets[7] = {0.0, 0.25, -0.25, 0.55, -0.55, 1.1, -1.1};
+          for (double lh : lookaheads) {
+            if (rescued) {break;}
+            // Pick first pose along ref at distance >= lh from current pose (or path end).
+            size_t pick = ref.poses.size() - 1;
+            for (size_t idx = 0; idx < ref.poses.size(); ++idx) {
+              const auto & rp = ref.poses[idx].pose.position;
+              if (std::hypot(rp.x - x0, rp.y - y0) >= lh) {pick = idx; break;}
+            }
+            const auto & tp = ref.poses[pick].pose.position;
+            const double dx = tp.x - x0, dy = tp.y - y0;
+            const double lx = c0 * dx + s0 * dy;
+            const double ly = -s0 * dx + c0 * dy;
+            const double dist2 = lx * lx + ly * ly;
+            if (dist2 < 1e-4) {continue;}
+            const double k_base = (lx > 0.05)
+              ? std::clamp(2.0 * ly / dist2, -max_k, max_k)
+              : (ly >= 0.0 ? max_k : -max_k);
+            for (double dk : k_offsets) {
+              const double k = std::clamp(k_base + dk, -max_k, max_k);
+              // Slow slightly on sharp bends so |k|*v stays within active.w without losing radius.
+              const double v_cap_turn = (std::abs(k) > 1e-3) ? (active.w / std::abs(k)) : v_base;
+              const double v_try = std::min(v_base, std::max(0.15, v_cap_turn));
+              double w_try = std::clamp(k * v_try, -active.w, active.w);
+              const double w_lim = v_try / active.radius;
+              w_try = std::clamp(w_try, -w_lim, w_lim);
+              std::vector<core::Pose> cand;
+              cand.reserve(16);
+              double cx = x0, cy = y0, cth = th0;
+              cand.push_back({cx, cy, cth});
+              const double dt = 0.1;
+              const int max_steps = std::max(5, std::min(15, int(std::ceil(std::max(0.45, goal_dist) / (v_try * dt)))));
+              for (int st = 0; st < max_steps; ++st) {
+                cx += v_try * std::cos(cth + 0.5 * w_try * dt) * dt;
+                cy += v_try * std::sin(cth + 0.5 * w_try * dt) * dt;
+                cth = core::angle(cth + w_try * dt);
+                cand.push_back({cx, cy, cth});
+                if (st >= 3 && std::hypot(cx - end[0], cy - end[1]) <= motion_->pos_tol * 0.75) {break;}
+              }
+              try {
+                core::sweep(cand, expanded_poly, sweep_grid);
+                result.first = std::move(cand);
+                first_v = v_try;
+                first_w = w_try;
+                rescued = true;
+                break;
+              } catch (const core::RejectedSweep &) {
+                continue;
+              }
+            }
+          }
+        }
+        if (!rescued) {throw std::runtime_error(primary_error.empty() ? "No feasible control" : primary_error);}
+      }
       const auto finish = clock_->now().nanoseconds();
       if (finish < begin.nanoseconds() || finish-begin.nanoseconds() > 300000000LL ||
           finish-input >= 1000000000LL) {throw std::runtime_error("Late controller solve");}
