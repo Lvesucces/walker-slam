@@ -98,7 +98,7 @@ def validate_profile(config):
     if ground is not None and 'obstacle_min_height' in ground and not finite(ground['obstacle_min_height'],0,.25):raise ValueError('Invalid obstacle floor cutoff')
     m=p.get('motion')
     if m is not None:
-        if m.get('model')!='forward_arc':raise ValueError('Only explicit forward-arc preview is supported')
+        if m.get('model') not in ('forward_arc', 'diff_drive'):raise ValueError('Only explicit forward-arc or diff-drive preview is supported')
         for key,upper in dict(min_turning_radius=20,max_speed=2,max_yaw_rate=3,max_acceleration=3,max_yaw_acceleration=5,goal_position_tolerance=.5,goal_yaw_tolerance=.5).items():
             if not finite(m.get(key),1e-4,upper):raise ValueError('Invalid motion parameter: '+key)
     obs=p.setdefault('observation',{})
@@ -194,12 +194,13 @@ def check_sweep(poses,grid,profile,max_checks=2000000):
 def motion_valid(poses,profile):
     m=profile.get('motion')
     if not m or not poses or any(len(p)!=3 or not all(finite(v) for v in p) for p in poses):return False
+    allow_in_place = m.get('model') == 'diff_drive'
     for a,b in zip(poses,poses[1:]):
         dx,dy=b[0]-a[0],b[1]-a[1];distance=math.hypot(dx,dy);angle=wrap(b[2]-a[2]);heading=a[2]+angle/2
         if distance<1e-5:
-            if abs(angle)>1e-4:return False
+            if not allow_in_place and abs(angle)>1e-4:return False
             continue
         if dx*math.cos(heading)+dy*math.sin(heading)<-1e-6:return False
         if abs(-dx*math.sin(heading)+dy*math.cos(heading))>max(.002,distance*.1):return False
-        if abs(angle)>1e-6 and distance/(2*math.sin(abs(angle)/2))<m['min_turning_radius']*.98:return False
+        if not allow_in_place and abs(angle)>1e-6 and distance/(2*math.sin(abs(angle)/2))<m['min_turning_radius']*.98:return False
     return True

@@ -1,7 +1,9 @@
 #include "nav2_dubins.hpp"
 #include "nav2_evidence_layer.hpp"
 #include <chrono>
+#include <memory>
 #include <thread>
+#include <nav2_smac_planner/smac_planner_2d.hpp>
 #include <nav2_smac_planner/smac_planner_hybrid.hpp>
 #include <nav2_util/node_utils.hpp>
 #include <pluginlib/class_list_macros.hpp>
@@ -15,43 +17,62 @@ public:
   void configure(const Node::WeakPtr & weak, std::string name, std::shared_ptr<tf2_ros::Buffer> tf,
                  std::shared_ptr<nav2_costmap_2d::Costmap2DROS> cm) override {
     cm_ = cm;
-    {
-      // StaticLayer can resize its master while Smac configures in another
-      // callback. All three metric-to-cell conversions must use one resolution.
-      auto map = cm_->getCostmap();
-      std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> guard(*map->getMutex());
-      SmacPlannerHybrid::configure(weak, name, tf, cm);
-      model_resolution_ = map->getResolution();
-    }
     auto node = weak.lock();
     const auto key = name + ".profile_motion";
     nav2_util::declare_parameter_if_not_declared(node, key, rclcpp::ParameterValue(std::string("")));
     motion_ = std::make_unique<core::Motion>(core::J::parse(node->get_parameter(key).as_string()));
     clock_ = node->get_clock();
+    {
+      // StaticLayer can resize its master while Smac configures in another
+      // callback. All three metric-to-cell conversions must use one resolution.
+      auto map = cm_->getCostmap();
+      std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> guard(*map->getMutex());
+      if (motion_->allow_in_place) {
+        planner_2d_ = std::make_unique<nav2_smac_planner::SmacPlanner2D>();
+        planner_2d_->configure(weak, name, tf, cm);
+      } else {
+        SmacPlannerHybrid::configure(weak, name, tf, cm);
+      }
+      model_resolution_ = map->getResolution();
+    }
     for (auto & layer : *cm->getLayeredCostmap()->getPlugins()) {
       if (auto source = std::dynamic_pointer_cast<EvidenceLayer>(layer)) {evidence_ = source; break;}
     }
     if (!evidence_) {throw std::runtime_error("Missing global Walker evidence");}
   }
+  void activate() override {
+    if (planner_2d_) {planner_2d_->activate();} else {SmacPlannerHybrid::activate();}
+  }
+  void deactivate() override {
+    if (planner_2d_) {planner_2d_->deactivate();} else {SmacPlannerHybrid::deactivate();}
+  }
+  void cleanup() override {
+    if (planner_2d_) {planner_2d_->cleanup(); planner_2d_.reset();} else {SmacPlannerHybrid::cleanup();}
+  }
   nav_msgs::msg::Path createPlan(const Pose & start, const Pose & goal) override {
     std::lock_guard<std::mutex> plan_guard(request_lock_);
     auto map = cm_->getCostmap();
-    refreshModelResolution(*map);
+    if (!planner_2d_) {refreshModelResolution(*map);}
     const auto first = planar(start);
     const auto end = planar(goal);
-    const bool already_reached = std::hypot(first[0]-end[0],first[1]-end[1]) <= motion_->pos_tol &&
-      std::abs(core::angle(first[2]-end[2])) <= motion_->yaw_tol;
+    const double dist = std::hypot(first[0]-end[0],first[1]-end[1]);
+    const double yaw_err = core::angle(end[2]-first[2]);
+    const bool already_reached = dist <= motion_->pos_tol && std::abs(yaw_err) <= motion_->yaw_tol;
+    const bool in_place_only = planner_2d_ && !already_reached && dist <= motion_->pos_tol;
     nav_msgs::msg::Path plan;
-    if (already_reached) {
+    if (already_reached || in_place_only) {
       // The start and target can quantize to the same Smac search node.
       plan.header.frame_id = goal.header.frame_id;
       plan.header.stamp = clock_->now();
+    } else if (planner_2d_) {
+      plan = planner_2d_->createPlan(start, goal);
+      if (plan.poses.empty()) {return plan;}
     } else {
       plan = SmacPlannerHybrid::createPlan(start, goal);
       if (plan.poses.empty()) {return plan;}
     }
     std::lock_guard<nav2_costmap_2d::Costmap2D::mutex_t> guard(*map->getMutex());
-    if (!matchesResolution(map->getResolution())) {
+    if (!planner_2d_ && !matchesResolution(map->getResolution())) {
       throw std::runtime_error("Costmap resolution changed during the global solve");
     }
     const auto age = clock_->now().nanoseconds() - evidence_->appliedStamp();
@@ -68,6 +89,36 @@ public:
     // path pose for its goal checker, so bind that pose to the user's actual goal.
     if (already_reached) {
       route = {end};
+    } else if (in_place_only) {
+      const int steps = std::max(2, int(std::ceil(std::abs(yaw_err) / 0.15)));
+      route.clear();
+      for (int k = 0; k < steps; ++k) {
+        const double f = double(k) / steps;
+        route.push_back({first[0], first[1], core::angle(first[2] + f * yaw_err)});
+      }
+      route.push_back(end);
+    } else if (planner_2d_) {
+      if (route.empty() || std::hypot(route.front()[0]-first[0], route.front()[1]-first[1]) > 1e-3) {
+        route.insert(route.begin(), first);
+      }
+      if (std::hypot(route.back()[0]-end[0], route.back()[1]-end[1]) > 1e-3) {
+        route.push_back(end);
+      } else {
+        route.back() = end;
+      }
+      // Assign smooth forward tangent headings along the 2D centerline so MPPI
+      // PathAlign/PathAngle critics align naturally with the path direction.
+      for (size_t i = 0; i + 1 < route.size(); ++i) {
+        size_t j = i + 1;
+        while (j + 1 < route.size() && std::hypot(route[j][0]-route[i][0], route[j][1]-route[i][1]) < 0.20) {++j;}
+        const double dx = route[j][0] - route[i][0], dy = route[j][1] - route[i][1];
+        if (std::hypot(dx, dy) > 1e-4) {
+          route[i][2] = std::atan2(dy, dx);
+        } else if (i > 0) {
+          route[i][2] = route[i-1][2];
+        }
+      }
+      route.back() = end;
     } else {
       bool connected = false;
       double arc = std::hypot(route.back()[0]-end[0],route.back()[1]-end[1]);
@@ -135,6 +186,7 @@ private:
   rclcpp::Clock::SharedPtr clock_;
   std::shared_ptr<EvidenceLayer> evidence_;
   std::unique_ptr<core::Motion> motion_;
+  std::unique_ptr<nav2_smac_planner::SmacPlanner2D> planner_2d_;
 };
 }
 PLUGINLIB_EXPORT_CLASS(walker_navigation::GoalAnchoredSmac, nav2_core::GlobalPlanner)

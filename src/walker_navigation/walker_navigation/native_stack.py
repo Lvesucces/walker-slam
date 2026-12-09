@@ -55,13 +55,54 @@ def stack_parameters(profile, namespace, instance_id, tree_dir, use_sim_time=Fal
             params.update(width=int(size), height=int(size))
         put(f"{name}/{name}", **params)
 
-    put("planner_server", planner_plugins=["GridBased"], expected_planner_frequency=1.,
-        GridBased=dict(plugin="walker_navigation::GoalAnchoredSmac", profile_motion=json.dumps(m), motion_model_for_search="DUBIN",
-                       minimum_turning_radius=m["min_turning_radius"], angle_quantization_bins=72,
-                       allow_unknown=False, allow_reverse_expansion=False, smooth_path=False,
-                       tolerance=m["goal_position_tolerance"], max_iterations=100000, max_planning_time=1.8,
-                       cost_penalty=3.5, change_penalty=.35, non_straight_penalty=1.35))
+    allow_in_place = m.get("model") == "diff_drive"
+    if allow_in_place:
+        put("planner_server", planner_plugins=["GridBased"], expected_planner_frequency=1.,
+            GridBased=dict(plugin="walker_navigation::GoalAnchoredSmac", profile_motion=json.dumps(m),
+                           allow_unknown=False, downsample_costmap=False,
+                           tolerance=m["goal_position_tolerance"], max_iterations=100000, max_planning_time=1.8,
+                           cost_travel_multiplier=2.5, use_final_approach_orientation=False, smooth_path=True))
+    else:
+        put("planner_server", planner_plugins=["GridBased"], expected_planner_frequency=1.,
+            GridBased=dict(plugin="walker_navigation::GoalAnchoredSmac", profile_motion=json.dumps(m), motion_model_for_search="DUBIN",
+                           minimum_turning_radius=m["min_turning_radius"], angle_quantization_bins=72,
+                           allow_unknown=False, allow_reverse_expansion=False, smooth_path=False,
+                           tolerance=m["goal_position_tolerance"], max_iterations=100000, max_planning_time=1.8,
+                           cost_penalty=3.5, change_penalty=.35, non_straight_penalty=1.35))
     motion = {key: float(value) for key, value in m.items() if key != "model"}
+    motion["model"] = m.get("model", "forward_arc")
+    follow_path = dict(plugin="walker_navigation::ForwardController", instance_id=instance_id, transform_tolerance=.95,
+                       profile_motion=json.dumps(motion), model_dt=.1, time_steps=20, batch_size=256,
+                       iteration_count=2, retry_attempt_limit=1,
+                       motion_model="DiffDrive" if allow_in_place else "Ackermann",
+                       vx_min=0., vx_max=m["max_speed"], wz_max=m["max_yaw_rate"], vy_max=0.,
+                       vx_std=min(m["max_speed"]*.4, m["max_acceleration"]*.1),
+                       wz_std=min(m["max_yaw_rate"]*.5, m["max_yaw_acceleration"]*.2),
+                       gamma=.00001, prune_distance=profile["observation"]["window_m"]/2)
+    if allow_in_place:
+        follow_path.update(
+            critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
+                     "PathFollowCritic", "PathAlignCritic", "PathAngleCritic", "PreferForwardCritic", "TwirlingCritic"],
+            CostCritic=dict(consider_footprint=True, cost_weight=1.5),
+            GoalCritic=dict(threshold_to_consider=.45, cost_weight=5.),
+            GoalAngleCritic=dict(threshold_to_consider=.45, cost_weight=8.),
+            PathAlignCritic=dict(offset_from_furthest=4, threshold_to_consider=.30, cost_weight=14.),
+            PathFollowCritic=dict(offset_from_furthest=5, threshold_to_consider=.35, cost_weight=8.),
+            PathAngleCritic=dict(max_angle_to_furthest=.55, threshold_to_consider=.30, cost_weight=4., forward_preference=True),
+            PreferForwardCritic=dict(threshold_to_consider=.35, cost_weight=5.),
+            TwirlingCritic=dict(cost_weight=2.),
+        )
+    else:
+        follow_path.update(
+            AckermannConstraints=dict(min_turning_r=m["min_turning_radius"]),
+            critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
+                     "PathFollowCritic", "PathAlignCritic", "PathAngleCritic", "PreferForwardCritic"],
+            CostCritic=dict(consider_footprint=True, cost_weight=1.5),
+            GoalCritic=dict(threshold_to_consider=.35),
+            PathAlignCritic=dict(offset_from_furthest=2, threshold_to_consider=.25, cost_weight=20.),
+            PathFollowCritic=dict(offset_from_furthest=3, threshold_to_consider=.35, cost_weight=10.),
+            PathAngleCritic=dict(max_angle_to_furthest=.45, threshold_to_consider=.25),
+        )
     put("controller_server", controller_frequency=10., odom_topic=namespace + "/odom",
         min_x_velocity_threshold=.001, min_y_velocity_threshold=.001, min_theta_velocity_threshold=.001,
         progress_checker_plugin="progress_checker", goal_checker_plugins=["goal_checker"],
@@ -70,21 +111,7 @@ def stack_parameters(profile, namespace, instance_id, tree_dir, use_sim_time=Fal
                               required_movement_radius=.10, movement_time_allowance=recovery_seconds),
         goal_checker=dict(plugin="nav2_controller::SimpleGoalChecker", stateful=False,
                           xy_goal_tolerance=m["goal_position_tolerance"], yaw_goal_tolerance=m["goal_yaw_tolerance"]),
-        FollowPath=dict(plugin="walker_navigation::ForwardController", instance_id=instance_id, transform_tolerance=.95,
-                        profile_motion=json.dumps(motion), model_dt=.1, time_steps=20, batch_size=256,
-                        iteration_count=2, retry_attempt_limit=1, motion_model="Ackermann",
-                        vx_min=0., vx_max=m["max_speed"], wz_max=m["max_yaw_rate"], vy_max=0.,
-                        vx_std=min(m["max_speed"]*.4, m["max_acceleration"]*.1),
-                        wz_std=min(m["max_yaw_rate"]*.5, m["max_yaw_acceleration"]*.2),
-                        gamma=.00001, prune_distance=profile["observation"]["window_m"]/2,
-                        AckermannConstraints=dict(min_turning_r=m["min_turning_radius"]),
-                        critics=["ConstraintCritic", "CostCritic", "GoalCritic", "GoalAngleCritic",
-                                 "PathFollowCritic", "PathAlignCritic", "PathAngleCritic", "PreferForwardCritic"],
-                        CostCritic=dict(consider_footprint=True, cost_weight=1.5),
-                        GoalCritic=dict(threshold_to_consider=.35),
-                        PathAlignCritic=dict(offset_from_furthest=2, threshold_to_consider=.25, cost_weight=20.),
-                        PathFollowCritic=dict(offset_from_furthest=3, threshold_to_consider=.35, cost_weight=10.),
-                        PathAngleCritic=dict(max_angle_to_furthest=.45, threshold_to_consider=.25)))
+        FollowPath=follow_path)
     put("bt_navigator", global_frame="walker_prior_map", robot_base_frame="walker_nav_base", transform_tolerance=.95,
         odom_topic=namespace + "/odom", bt_loop_duration=10, default_server_timeout=300,
         walker_recovery_seconds=recovery_seconds,

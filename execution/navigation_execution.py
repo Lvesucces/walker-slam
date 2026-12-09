@@ -16,8 +16,8 @@ import uuid
 from manual_motion import request_id
 from motion_worker import CONTROL_TTL, DEFAULT_WALK_MODE, STANDING_CHECK_TIMEOUT, normalize_walk_mode
 
-# Execution approval is specific to the verified 0.75 m cylinder profile (motion 0.25 m/s, 0.25 rad/s, window 12 m, goal tol 0.20 m / 0.50 rad).
-PROFILE='0b77110ca3bb72e44571bb380fac1359aeb7d64b5ad5d87997c0cd76ec9f631a'
+# Execution approval is specific to the verified 0.75 m cylinder profile (standard standing prior_z -1.7252 m, diff_drive, min_turning_radius 0.75 m, motion 0.25 m/s, 0.35 rad/s, window 12 m, goal tol 0.20 m / 0.50 rad).
+PROFILE='07fdcbd33443a14cf1fec1f728fa65ac748294025b2ef6f5e1ab1253a06fb3af'
 IDENTITY=('nav_session_id','session_id','generation','base_map_id','base_fingerprint',
           'nav_revision','content_hash','profile_hash','goal_id','command_id','producer_id')
 STARTUP_TIMEOUT = STANDING_CHECK_TIMEOUT + 3.
@@ -63,6 +63,9 @@ def velocity(control):
     if not isinstance(control,list) or len(control)!=2 or not all(finite(v) for v in control):raise ValueError('局部速度无效')
     vx,wz=control
     if vx<0:raise ValueError('局部速度不满足前进模型')
+    if vx<=1e-6:
+        if abs(wz)>.50:raise ValueError('原地转向角速度超出安全上限')
+        return dict(vx=0.,vy=0.,wz=float(wz))
     # Vendor base_link -> navigation reference. Live TF and the active
     # cylinder profile reproduce this transform (2026-11-23).
     theta=-.00004272637;rx=.0114461334;ry=.00746626788
@@ -102,8 +105,9 @@ class Trial:
         if length is not None and (not finite(length) or length < 0):
             raise ValueError('路线长度无效')
         if require_control:
-            if not length:raise ValueError('尚无有效全局路线')
-            velocity(s.get('control'))
+            v = velocity(s.get('control'))
+            in_place = v['vx'] <= 1e-6 and abs(v['wz']) > 1e-6
+            if not length and not in_place:raise ValueError('尚无有效全局路线')
 
     def wait_for_speed(self, preparing, sample_id=None):
         self.mark_seen(sample_id)

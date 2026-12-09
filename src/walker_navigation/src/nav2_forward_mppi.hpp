@@ -90,8 +90,11 @@ static void sweep(const std::vector<Pose> & path,const std::vector<XY> & polygon
 }
 struct Motion {
   double radius,v,w,a,alpha,pos_tol,yaw_tol;
+  bool allow_in_place{false};
   explicit Motion(const J & j):radius(number(j.at("min_turning_radius"))),v(number(j.at("max_speed"))),w(number(j.at("max_yaw_rate"))),a(number(j.at("max_acceleration"))),alpha(number(j.at("max_yaw_acceleration"))),pos_tol(number(j.at("goal_position_tolerance"))),yaw_tol(number(j.at("goal_yaw_tolerance"))) {
     for(double n:{radius,v,w,a,alpha,pos_tol,yaw_tol})if(n<=0||n>20)throw std::runtime_error("invalid_motion");
+    if(j.contains("model")&&j.at("model").is_string())allow_in_place=(j.at("model").get<std::string>()=="diff_drive");
+    else if(j.contains("allow_in_place")&&j.at("allow_in_place").is_boolean())allow_in_place=j.at("allow_in_place").get<bool>();
   }
 };
 // Outward Minkowski offset of a convex polygon for preferred obstacle clearance.
@@ -125,9 +128,17 @@ static std::vector<XY> expandPolygon(const std::vector<XY> & poly,double extra){
 }
 // Humble's MPPI model bounds the final control sequence but predicts noisy
 // samples without acceleration/curvature limits. Score feasible samples too.
-class BoundedAckermann:public mppi::AckermannMotionModel {
+class BoundedMotionModel:public mppi::MotionModel {
   Motion motion;double dt,v0=0,w0=0;
   std::pair<double,double> bound(double requested_v,double requested_w,double v,double w) const {
+    if(motion.allow_in_place){
+      // Forward-only DiffDrive: allow crisp braking (1.0 m/s^2) into goal circle and
+      // independent in-place rotation (vx=0, |wz|<=w) while keeping acceleration smooth.
+      const double decel=std::max(motion.a,1.0);
+      double next_v=std::clamp(requested_v,std::max(0.,v-decel*dt),std::min(motion.v,v+motion.a*dt));
+      double next_w=std::clamp(requested_w,std::max(-motion.w,w-motion.alpha*dt),std::min(motion.w,w+motion.alpha*dt));
+      return {next_v,next_w};
+    }
     double lower=std::max({0.,v-motion.a*dt,(std::abs(w)-motion.alpha*dt)*motion.radius});
     v=std::clamp(requested_v,lower,std::min(motion.v,v+motion.a*dt));
     double lo=std::max({-motion.w,-v/motion.radius,w-motion.alpha*dt});
@@ -135,7 +146,8 @@ class BoundedAckermann:public mppi::AckermannMotionModel {
     return {v,std::clamp(requested_w,lo,hi)};
   }
  public:
-  BoundedAckermann(mppi::ParametersHandler * p,const std::string & name,const Motion & m,double step):mppi::AckermannMotionModel(p,name),motion(m),dt(step){}
+  BoundedMotionModel(const Motion & m,double step):motion(m),dt(step){}
+  bool isHolonomic() override {return false;}
   void limits(const Motion & active){motion=active;}
   void measured(const geometry_msgs::msg::Twist & speed){v0=speed.linear.x;w0=speed.angular.z;}
   std::pair<double,double> feasible(double v,double w,double previous_v,double previous_w) const {return bound(v,w,previous_v,previous_w);}
@@ -151,7 +163,7 @@ class BoundedAckermann:public mppi::AckermannMotionModel {
   }
 };
 class PreviewOptimizer:public mppi::Optimizer {
-  std::shared_ptr<BoundedAckermann> bounded;
+  std::shared_ptr<BoundedMotionModel> bounded;
   void guide(const geometry_msgs::msg::PoseStamped & start,const geometry_msgs::msg::Twist & speed,const nav_msgs::msg::Path & path,const Motion & m,const Pose & goal){
     Pose p{start.pose.position.x,start.pose.position.y,tf2::getYaw(start.pose.orientation)};double v=speed.linear.x,w=speed.angular.z,dt=settings_.model_dt;
     size_t nearest=0;
@@ -162,20 +174,34 @@ class PreviewOptimizer:public mppi::Optimizer {
       while(target+1<path.poses.size()&&along<.55){const auto & a=path.poses[target].pose.position;const auto & b=path.poses[target+1].pose.position;along+=std::hypot(b.x-a.x,b.y-a.y);++target;}
       const auto & q=path.poses[target].pose.position;double dx=q.x-p[0],dy=q.y-p[1],distance=std::hypot(dx,dy);
       double dist_to_end=std::hypot(goal[0]-p[0],goal[1]-p[1]);
-      double pp_curv=distance>1e-5?2*(-std::sin(p[2])*dx+std::cos(p[2])*dy)/(distance*distance):0.;
-      double heading_err=angle(tf2::getYaw(path.poses[nearest].pose.orientation)-p[2]);
-      double curvature=pp_curv+0.6*heading_err;
-      double cruise_v=(std::abs(curvature)>.55&&m.v>.20)?.20:m.v;
-      double wanted_v=dist_to_end>m.pos_tol?cruise_v:0.;
-      auto next=bounded->feasible(wanted_v,wanted_v*curvature,v,w);v=next.first;w=next.second;
+      if(m.allow_in_place&&dist_to_end<=m.pos_tol){
+        double yaw_err=angle(goal[2]-p[2]);
+        double wanted_w=std::abs(yaw_err)<=m.yaw_tol*0.4?0.:std::clamp(1.6*yaw_err,-m.w,m.w);
+        auto next=bounded->feasible(0.,wanted_w,v,w);v=next.first;w=next.second;
+      }else{
+        double target_heading=distance>0.08?std::atan2(dy,dx):tf2::getYaw(path.poses[nearest].pose.orientation);
+        double align_err=angle(target_heading-p[2]);
+        if(m.allow_in_place&&std::abs(align_err)>0.70){
+          double wanted_w=std::clamp(1.6*align_err,-m.w,m.w);
+          auto next=bounded->feasible(0.,wanted_w,v,w);v=next.first;w=next.second;
+        }else{
+          double pp_curv=distance>1e-5?2*(-std::sin(p[2])*dx+std::cos(p[2])*dy)/(distance*distance):0.;
+          double heading_err=angle(tf2::getYaw(path.poses[nearest].pose.orientation)-p[2]);
+          double curvature=pp_curv+0.6*heading_err;
+          double cruise_v=(std::abs(curvature)>.55&&m.v>.20)?.20:m.v;
+          double wanted_v=dist_to_end>m.pos_tol?cruise_v:0.;
+          double wanted_w=std::clamp(wanted_v*curvature,-m.w,m.w);
+          auto next=bounded->feasible(wanted_v,wanted_w,v,w);v=next.first;w=next.second;
+        }
+      }
       control_sequence_.vx(step)=v;control_sequence_.vy(step)=0;control_sequence_.wz(step)=w;
       p[0]+=v*dt*std::cos(p[2]+w*dt/2);p[1]+=v*dt*std::sin(p[2]+w*dt/2);p[2]=angle(p[2]+w*dt);
     }
   }
  public:
-  void boundModel(const Motion & motion){bounded=std::make_shared<BoundedAckermann>(parameters_handler_,name_,motion,settings_.model_dt);motion_model_=bounded;}
+  void boundModel(const Motion & motion){bounded=std::make_shared<BoundedMotionModel>(motion,settings_.model_dt);motion_model_=bounded;}
   std::pair<std::vector<Pose>,J> compute(const geometry_msgs::msg::PoseStamped & start,const geometry_msgs::msg::Twist & speed,const nav_msgs::msg::Path & path,nav2_core::GoalChecker & checker,const Motion & m,const Pose & goal, bool check_terminal_yaw=false) {
-    if(speed.linear.x<0||speed.linear.x>m.v||std::abs(speed.angular.z)>m.w||std::abs(speed.angular.z)>speed.linear.x/m.radius+1e-5)throw std::runtime_error("observed_motion_outside_model");
+    if(speed.linear.x<0||speed.linear.x>m.v||std::abs(speed.angular.z)>m.w||(!m.allow_in_place&&std::abs(speed.angular.z)>speed.linear.x/m.radius+1e-5))throw std::runtime_error("observed_motion_outside_model");
     // A feasible path-following seed avoids the stationary local minimum of
     // forward-only, low-speed sampling. MPPI still scores nearby controls on
     // the live costmap; the full output sweep is checked independently.

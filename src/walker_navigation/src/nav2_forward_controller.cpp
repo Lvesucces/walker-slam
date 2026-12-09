@@ -127,7 +127,9 @@ public:
       speed.linear.x = startupReference(measured.linear.x, begin.nanoseconds(),
         std::hypot(pose.pose.position.x-end[0], pose.pose.position.y-end[1]));
       speed.linear.x = std::clamp(speed.linear.x, 0., active.v);
-      const auto max_w = std::min(active.w, speed.linear.x / active.radius);
+      const auto max_w = active.allow_in_place
+        ? active.w
+        : std::min(active.w, speed.linear.x / active.radius);
       speed.angular.z = std::clamp(speed.angular.z, -max_w, max_w);
       speed.linear.y = 0.;
       std::vector<core::XY> poly;
@@ -175,8 +177,47 @@ public:
         const double c0 = std::cos(th0), s0 = std::sin(th0);
         const double max_k = 1. / active.radius;
         const double goal_dist = std::hypot(end[0] - x0, end[1] - y0);
+        if (active.allow_in_place) {
+          double align_err = 0.;
+          bool want_turn = false;
+          if (goal_dist <= active.pos_tol) {
+            align_err = core::angle(end[2] - th0);
+            want_turn = std::abs(align_err) > active.yaw_tol * 0.5;
+          } else if (!ref.poses.empty()) {
+            size_t pick = ref.poses.size() - 1;
+            for (size_t idx = 0; idx < ref.poses.size(); ++idx) {
+              const auto & rp = ref.poses[idx].pose.position;
+              if (std::hypot(rp.x - x0, rp.y - y0) >= 0.45) {pick = idx; break;}
+            }
+            const auto & tp = ref.poses[pick].pose.position;
+            const double d = std::hypot(tp.x - x0, tp.y - y0);
+            const double tgt_th = d > 0.08 ? std::atan2(tp.y - y0, tp.x - x0) : tf2::getYaw(ref.poses[pick].pose.orientation);
+            align_err = core::angle(tgt_th - th0);
+            want_turn = std::abs(align_err) > 0.70;
+          }
+          if (want_turn) {
+            const double w_try = std::clamp(1.6 * align_err, -active.w, active.w);
+            const double dt = 0.1;
+            const int steps = std::max(2, std::min(15, int(std::ceil(std::abs(align_err) / (std::max(0.05, std::abs(w_try)) * dt)))));
+            std::vector<core::Pose> cand;
+            cand.reserve(steps + 1);
+            double cth = th0;
+            cand.push_back({x0, y0, cth});
+            for (int st = 0; st < steps; ++st) {
+              cth = core::angle(cth + w_try * dt);
+              cand.push_back({x0, y0, cth});
+            }
+            try {
+              core::sweep(cand, expanded_poly, sweep_grid);
+              result.first = std::move(cand);
+              first_v = 0.;
+              first_w = w_try;
+              rescued = true;
+            } catch (const core::RejectedSweep &) {}
+          }
+        }
         const double v_base = std::min({cap_, active.v, std::max(.15, std::min(.20, goal_dist))});
-        if (v_base > 1e-4 && !ref.poses.empty()) {
+        if (!rescued && v_base > 1e-4 && !ref.poses.empty()) {
           const double lookaheads[3] = {0.45, 0.75, 1.15};
           const double k_offsets[7] = {0.0, 0.25, -0.25, 0.55, -0.55, 1.1, -1.1};
           for (double lh : lookaheads) {

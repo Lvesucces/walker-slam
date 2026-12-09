@@ -39,6 +39,35 @@ class NativeSessionTests(unittest.TestCase):
                        dict(frame_id='wrong')]:
             self.assertFalse(self.gate.accept(dict(self.cycle, **change), 100.15), change)
 
+    def test_diff_drive_accepts_in_place_rotation_and_rejects_reverse(self):
+        gate = CycleGate('stack', {'model': 'diff_drive', 'max_speed': .25, 'max_yaw_rate': .35, 'min_turning_radius': .75})
+        gate.reset(100_000_000_000)
+        gate.record_path(100_010_000_000)
+        self.assertTrue(gate.accept(dict(self.cycle, sequence=1, control=[0., .35]), 100.15))
+        self.assertTrue(gate.accept(dict(self.cycle, sequence=2, control=[0., -.35]), 100.15))
+        self.assertFalse(gate.accept(dict(self.cycle, sequence=3, control=[-.01, 0.]), 100.15))
+        self.assertFalse(gate.accept(dict(self.cycle, sequence=4, control=[0., .40]), 100.15))
+        from walker_navigation.geometry import motion_valid
+        prof = {'motion': {'model': 'diff_drive', 'min_turning_radius': .75}}
+        self.assertTrue(motion_valid([[0., 0., 0.], [0., 0., .035], [0., 0., .07]], prof))
+        self.assertFalse(motion_valid([[0., 0., 0.], [-.02, 0., 0.]], prof))
+        self.assertFalse(motion_valid([[0., 0., 0.], [0., 0., .035]], {'motion': {'model': 'forward_arc', 'min_turning_radius': .75}}))
+
+    def test_motion_worker_supports_in_place_rotation_and_full_stop(self):
+        from motion_worker import NavigationVelocityState
+        t = [10.0]
+        state = NavigationVelocityState(now=lambda: t[0])
+        state.ready_for_command = True
+        self.assertTrue(state.accept({'action': 'command', 'seq': 1, 'vx': 0.0, 'wz': -0.35, 'deadline': 10.5}))
+        t[0] = 10.1
+        vx, vy, wz = state.velocity()
+        self.assertEqual(vx, 0.0)
+        self.assertEqual(vy, 0.0)
+        self.assertLess(wz, -0.05)
+        self.assertTrue(state.accept({'action': 'command', 'seq': 2, 'vx': 0.0, 'wz': 0.0, 'deadline': 10.5}))
+        t[0] = 10.2
+        self.assertEqual(state.velocity(), (0.0, 0.0, 0.0))
+
     def test_waiting_cycle_retires_earlier_velocity(self):
         self.assertFalse(self.gate.accept(dict(self.cycle, sequence=3, state='waiting', control=[0., 0.]), 100.15))
         self.assertFalse(self.gate.accept(dict(self.cycle, sequence=2), 100.16))

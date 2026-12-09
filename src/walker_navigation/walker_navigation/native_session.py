@@ -83,9 +83,10 @@ class CycleGate:
         if not isinstance(control, list) or len(control) != 2 or not all(map(finite_number, control)):
             return False
         v, w = control
+        allow_in_place = self.motion.get('model') == 'diff_drive'
         if (not 0 <= v <= self.motion['max_speed'] + 1e-5
                 or abs(w) > self.motion['max_yaw_rate'] + 1e-5
-                or abs(w) * self.motion['min_turning_radius'] > v + 1e-5):
+                or (not allow_in_place and abs(w) * self.motion['min_turning_radius'] > v + 1e-5)):
             return False
         if msg.get('state') != 'tracking' or not isinstance(trajectory, list) or not 2 <= len(trajectory) <= 1024:
             return False

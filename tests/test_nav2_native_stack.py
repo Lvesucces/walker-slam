@@ -40,6 +40,14 @@ class NativeStackTests(unittest.TestCase):
         self.assertEqual(local["evidence"]["topic"], self.ns + "/local_obstacles")
         self.assertEqual(local["static_layer"]["map_topic"], self.ns + "/static_map")
         self.assertEqual(local["plugins"], ["static_layer", "evidence", "inflation_layer"])
+        if self.p["motion"]["model"] == "diff_drive":
+            self.assertEqual(c["FollowPath"]["motion_model"], "DiffDrive")
+            self.assertIn("TwirlingCritic", c["FollowPath"]["critics"])
+            self.assertNotIn("AckermannConstraints", c["FollowPath"])
+            self.assertEqual(json.loads(c["FollowPath"]["profile_motion"])["model"], "diff_drive")
+            self.assertIn("cost_travel_multiplier", planner)
+        else:
+            self.assertEqual(c["FollowPath"]["motion_model"], "Ackermann")
 
     @unittest.skipUnless(sys.platform == "linux" and hasattr(os, "pidfd_open"), "Linux process ownership")
     def test_server_exits_if_its_parent_is_killed(self):

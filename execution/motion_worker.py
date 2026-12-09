@@ -382,17 +382,21 @@ class NavigationVelocityState(VelocityState):
         dt=max(0.,min(.1,now-self.last_velocity));self.last_velocity=now
         step=.25*dt
         target=self.frame['vx']
+        target_wz=float(self.frame['wz'])
         # Ramp increases only; a slower/zero new control is never overshot.
         self.actual_vx=min(target,self.actual_vx+step)
-        if self.actual_vx<=1e-6:
+        if self.actual_vx<=1e-6 and abs(target_wz)<=1e-6:
             self.actual_wz=0.
             self.yaw_tracker.reset()
             return (0.,0.,0.)
-        desired_wz=(self.frame['wz']*self.actual_vx/target) if target else 0.
+        if self.actual_vx<=1e-6:
+            desired_wz=target_wz
+        else:
+            desired_wz=(target_wz*self.actual_vx/target) if target else 0.
         w_step=.80*dt
         delta_w=desired_wz-self.actual_wz
         self.actual_wz+=max(-w_step,min(w_step,delta_w))
-        cmd_vx=compensate_nav_vx(self.actual_vx, self.walk_mode)
+        cmd_vx=compensate_nav_vx(self.actual_vx, self.walk_mode) if self.actual_vx>1e-6 else 0.
         cmd_wz=self.yaw_tracker.update(self.actual_wz, dt, now)
         self.last_nonzero_at = now
         self.last_nonzero_vx = max(abs(float(cmd_vx)), 0.)

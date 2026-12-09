@@ -157,8 +157,8 @@
     "obstacle_min_height": 0.1
   },
   "motion": {
-    "model": "forward_arc",
-    "min_turning_radius": 0.5,
+    "model": "diff_drive",
+    "min_turning_radius": 0.75,
     "max_speed": 0.25,
     "max_yaw_rate": 0.35,
     "max_acceleration": 0.25,

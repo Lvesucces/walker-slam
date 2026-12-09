@@ -259,9 +259,16 @@ class NativeNavigation(Navigation):
         self.state.local_valid_until = min(sent+CONTROL_TTL, observed+INPUT_MAX_AGE)
         v0, w0 = float(cycle['control'][0]), float(cycle['control'][1])
         ctrl = [v0, w0]
-        if v0 > 1e-4:
-            swept_arc = sum(math.dist(a[:2], b[:2]) for a, b in zip(poses, poses[1:]))
-            motion = self.profile['motion']
+        motion = self.profile['motion']
+        allow_in_place = motion.get('model') == 'diff_drive'
+        swept_arc = sum(math.dist(a[:2], b[:2]) for a, b in zip(poses, poses[1:]))
+        dist_to_goal = (math.hypot(poses[0][0] - self.goal['x'], poses[0][1] - self.goal['y'])
+                        if self.goal else math.inf)
+        if allow_in_place and v0 < 0.14 and (swept_arc < 0.15 or dist_to_goal <= float(motion['goal_position_tolerance'])):
+            # Keep DiffDrive out of the bipedal gait deadband (0 < vx < 0.15 m/s):
+            # snap low-translation turns to clean pure in-place rotation [0.0, w0].
+            ctrl = [0.0, w0]
+        elif v0 > 1e-4:
             min_cruise = min(0.20, float(motion['max_speed']))
             if swept_arc >= 0.15 and v0 < min_cruise:
                 # Use multi-step geometric curvature over the first ~0.45 m of the
@@ -291,6 +298,7 @@ class NativeNavigation(Navigation):
                 tw = max(-float(motion['max_yaw_rate']), min(float(motion['max_yaw_rate']), kappa * tv))
                 ctrl = [tv, tw]
         self.state.reason = ('Nav2 正在跟踪当前路线' if ctrl[0] > 1e-4
+                             else 'Nav2 正在原地转向对准方向' if abs(ctrl[1]) > 1e-4
                              else '局部控制为零，等待下一轮观测')
         self.state.result.update(state='preview_ready', path_valid=bool(self.path), local_trajectory_valid=True,
                                  coverage_sufficient=check['coverage_sufficient'], reason=self.state.reason)
