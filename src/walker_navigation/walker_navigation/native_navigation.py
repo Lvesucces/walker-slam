@@ -115,18 +115,21 @@ class NativeNavigation(Navigation):
             self.publish_grid('coverage', coverage, 'walker_prior_map', obs.scan_ns, obs.correction)
 
     def servers_active(self):
-        for name, request in list(self.lifecycle_requests.items()):
+        now = time.monotonic()
+        for name, entry in list(self.lifecycle_requests.items()):
+            request, sent_at = entry
             if request.done():
                 del self.lifecycle_requests[name]
                 if request.result().current_state.id == State.PRIMARY_STATE_ACTIVE:
                     self.active_servers.add(name)
+            elif now - sent_at > 2.0:
+                del self.lifecycle_requests[name]
         if len(self.active_servers) == len(self.lifecycle_clients):
             return True
-        now = time.monotonic()
         if now >= self.next_lifecycle_check:
             for name, client in self.lifecycle_clients.items():
                 if name not in self.active_servers and name not in self.lifecycle_requests and client.service_is_ready():
-                    self.lifecycle_requests[name] = client.call_async(GetState.Request())
+                    self.lifecycle_requests[name] = (client.call_async(GetState.Request()), now)
             self.next_lifecycle_check = now + .25
         return False
 

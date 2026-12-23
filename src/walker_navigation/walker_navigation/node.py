@@ -3,8 +3,6 @@
 import argparse
 from array import array
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
-import copy
 import json
 import math
 import os
@@ -30,21 +28,17 @@ from visualization_msgs.msg import Marker,MarkerArray
 from walker_mapping.pairing import PairQueue
 from walker_localization.ros_support import xyz,load_reference
 from walker_localization.core import quaternion
-from .geometry import validate_profile,compose_pose,footprint,transformed,check_sweep,motion_valid,wrap,rotate
-from .state import PreviewState,LOCAL_COMPUTE_BUDGET,INPUT_MAX_AGE,CONTROL_TTL
-from .pipeline import prior_grid,fast_resample_prior,merge_observation,to_prior,to_local,local_reference
+from .geometry import validate_profile,compose_pose,footprint,transformed,rotate
+from .state import PreviewState
+from .pipeline import prior_grid,to_prior
 from .live_observation import DirectObstacleGrid,LiveVolume,rotation
 from .map_observation import MapObservation
 from .observations import reconstruct_rays
-from .native import NativeWorker
-from .diagnostics import enrich
-from .tracking import HISTORY_WAIT,observed_velocity,transform_compatible
-from .replanning import ReplanPolicy,overlay_recent,arrived
-from .execution import build_sample,select_control
+from .tracking import observed_velocity
+from .execution import build_sample
 
 from navigation_maps import NavigationMaps
 from navigation_runtime import read,matches_localization
-from prepare_navigation_primitives import prepare
 
 
 def atomic_status(path,value):
@@ -65,12 +59,8 @@ def grid_data(entry):
     g=entry['grid'];return dict(g,cells=base64.b64decode(g['cells_b64']))
 
 
-def wire_grid(grid):
-    return {**{k:grid[k] for k in ('width','height','resolution','origin')},'cells_b64':base64.b64encode(grid['cells']).decode()}
-
-
 class Navigation(Node):
-    backend = 'legacy'
+    backend = 'nav2'
     def __init__(self,args):
         super().__init__('preview',namespace='/walker_slam/navigation',enable_rosout=False)
         self.root=Path(args.root);self.runtime=self.root/'.runtime';self.id=args.nav_session_id
@@ -80,25 +70,18 @@ class Navigation(Node):
         if checked['hash']!=self.session['profile_hash']:raise ValueError('Navigation profile changed before startup')
         store=NavigationMaps(self.root);entry=store.read(self.session['base_map_id'],self.session['base_fingerprint'],self.session['nav_revision'])
         self.grid=grid_data(entry);self.original_grid=self.grid;self.goal=self.session.get('goal')
-        self.pool=ThreadPoolExecutor(max_workers=1,thread_name_prefix='navigation-compute');self.future=None;self.job=None;self.native=NativeWorker(self.root)
-        self.primitive=None;self.preparation=None;self.preparation_error=None;self.volume=None;self.last_command=None;self.completed_command=None;self.need_global=False
-        self.path=[];self.path_stamp=None;self.local_stamp=None;self.footprint_stamp=None;self.local_candidate=[];self.local_transform=None;self.local_grid=None;self.coverage_grid=None
+        self.volume=None;self.last_command=None;self.completed_command=None;self.need_global=False
+        self.path=[];self.path_stamp=None;self.local_stamp=None;self.footprint_stamp=None;self.local_candidate=[];self.local_transform=None
         self.pairs=PairQueue(capacity=6);self.pending_pair=None;self.transforms={};self.poses=deque(maxlen=200);self.imus=deque(maxlen=2000);self.raw=deque(maxlen=4)
-        self.base_pose=None;self.prior_pose=None;self.transform=None;self.velocity=None;self.last_pose=None;self.last_local=-1.;self.last_status=-1.;self.stop_requested=False
-        self.withdrawn_local_job=None
+        self.base_pose=None;self.prior_pose=None;self.transform=None;self.velocity=None;self.last_pose=None;self.last_status=-1.;self.stop_requested=False
         self.last_cloud=-1;self.last_obs_stamp=None;self.pose_stamp=None;self.cloud_stamp=None
         self.base_history=deque(maxlen=20)
-        self.replanner=ReplanPolicy();self.next_global_retry=None
-        self.local_opt_fail_since=None;self.global_replan_fail_since=None
         self.consumed_ns=None;self.grid_stamp=None;self.obstacles_stamp=None
         self.map_observation=None;self.direct_obstacles=None;self.geometry_error=None
         self.localized_poses={}
         self.control_proposal=None
         self.control_producer_id=str(uuid.uuid4())
         self.closing=False
-        # Worker completion wakes the same ROS executor; the worker never
-        # mutates planner state or publishes a control proposal itself.
-        self.compute_guard=self.create_guard_condition(self.tick)
         latched=QoSProfile(depth=1,durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pubs={name:self.create_publisher(kind,name,latched if name in ('map','global_costmap') else 1) for name,kind in
             (('map',OccupancyGrid),('global_costmap',OccupancyGrid),('local_costmap',OccupancyGrid),('obstacles',OccupancyGrid),('coverage',OccupancyGrid),('path',RosPath),('local_trajectory',RosPath),('footprint',MarkerArray),('goal',MarkerArray),('status',String))}
@@ -115,9 +98,6 @@ class Navigation(Node):
             _,reference,_,_=load_reference(self.root,self.session['base_map_id'],self.session['base_fingerprint'])
             self.grid=prior_grid(self.grid,base['cells'],xyz(reference),self.profile)
             self.direct_obstacles=DirectObstacleGrid(self.profile,self.grid)
-            # Preparation is independent of live pose; no synthetic defaults enter this path.
-            if self.backend == 'legacy':
-                self.preparation=self.pool.submit(prepare,self.profile,self.grid['resolution'],self.root)
             if self.profile['observation']['rays_validated']:
                 mapping=yaml.safe_load((self.root/'config/fastlio.yaml').read_text())['/**']['ros__parameters']['mapping'];r=mapping['extrinsic_R'];t=mapping['extrinsic_T']
                 matrix=[r[0],r[1],r[2],t[0],r[3],r[4],r[5],t[1],r[6],r[7],r[8],t[2],0.,0.,0.,1.]
@@ -144,7 +124,7 @@ class Navigation(Node):
             p=PoseStamped();p.header=msg.header;p.pose.position.x=float(x);p.pose.position.y=float(y);p.pose.orientation.z=math.sin(yaw/2);p.pose.orientation.w=math.cos(yaw/2);msg.poses.append(p)
         self.pubs[name].publish(msg)
     def clear(self):
-        self.control_proposal=None;self.global_replan_fail_since=None
+        self.control_proposal=None
         self.path=[];self.local_candidate=[];self.local_transform=None;self.path_stamp=None;self.local_stamp=None;self.footprint_stamp=None
         self.publish_path('path',[]);self.publish_path('local_trajectory',[])
         marker=Marker();marker.action=Marker.DELETEALL;self.pubs['footprint'].publish(MarkerArray(markers=[marker]))
@@ -155,7 +135,6 @@ class Navigation(Node):
             self.session=session;self.goal=session.get('goal');self.last_command=session['command_id'];self.completed_command=None
             self.state.bind({k:session.get(k) for k in ('base_map_id','base_fingerprint','nav_revision','nav_session_id','session_id','generation','goal_id','command_id','content_hash')})
             self.clear();self.need_global=session['desired'] in ('plan','preview')
-            self.replanner=ReplanPolicy();self.next_global_retry=None;self.local_opt_fail_since=None;self.global_replan_fail_since=None
             self.publish_goal()
     def publish_goal(self):
         delete=Marker();delete.action=Marker.DELETEALL;markers=[delete]
@@ -347,213 +326,6 @@ class Navigation(Node):
             except (ValueError,TypeError,StopIteration) as exc:
                 if self.raw and self.raw[0] is msg:self.raw.popleft()
                 self.volume.mode='mark_only';self.volume.reason=str(exc)
-    def job_input(self,kind,grid,start,goal):
-        return dict(id=self.job['id'],kind=kind,primitive_key=self.primitive,grid=wire_grid(grid),footprint=footprint(self.profile,grid['resolution']/2),motion=self.profile['motion'],start=start,goal=goal)
-    def global_compute(self,job,grid):
-        result=self.native.compute(job,timeout=2.)
-        if result.get('ok'):
-            if not motion_valid(result['path'],self.profile):return dict(ok=False,reason='路径不满足前进弧线模型')
-            checked=check_sweep(result['path'],grid,self.profile)
-            if not checked['valid']:return dict(ok=False,reason=checked['reason'],diagnostic=checked.get('diagnostic'))
-        return result
-    def local_compute(self,job,grid,coverage):
-        result=self.native.compute(job,timeout=LOCAL_COMPUTE_BUDGET)
-        if result.get('ok'):
-            if not motion_valid(result['trajectory'],self.profile):return dict(ok=False,reason='预测轨迹不满足前进弧线模型')
-            # Strict 3-D observation coverage is a separate capability, not a
-            # prerequisite for showing a static-map + recent-obstacle forecast.
-            result['coverage_sufficient']=bool(coverage.get('has_free') and check_sweep(result['trajectory'],coverage,self.profile)['valid'])
-        return result
-    def _log_failure(self,kind,state,reason,diagnostic):
-        pose=planar(self.prior_pose) if self.prior_pose else None
-        summary=''
-        extra=[]
-        if diagnostic:
-            stage=diagnostic.get('stage','?')
-            cells=diagnostic.get('cells') or []
-            count=diagnostic.get('cell_count',len(cells))
-            sources={}
-            nearest=None
-            base=self.grid if kind=='global' else None
-            bw=base['width'] if base else 0;bh=base['height'] if base else 0
-            br=base['resolution'] if base else 0.;box,boy=(base['origin'][:2] if base else (0.,0.))
-            bcells=base['cells'] if base else b''
-            for cell in cells:
-                src=cell.get('source','unknown')
-                cx,cy=cell.get('center',[0.,0.])[:2]
-                if base and src=='historical' and br>0:
-                    ix=math.floor((cx-box)/br);iy=math.floor((cy-boy)/br)
-                    if 0<=ix<bw and 0<=iy<bh and bcells[iy*bw+ix]!=100:
-                        src='live'
-                sources[src]=sources.get(src,0)+1
-                if pose is not None:
-                    dx0,dy0=cx-pose[0],cy-pose[1]
-                    dist=math.hypot(dx0,dy0)
-                    if nearest is None or dist<nearest[0]:
-                        c,s=math.cos(pose[2]),math.sin(pose[2])
-                        bx=c*dx0+s*dy0;by=-s*dx0+c*dy0
-                        nearest=(dist,bx,by,cell.get('latest_hit_age_s'))
-            if sources:
-                label_map={'live':'动态点','live_and_historical':'静+动态','historical':'静态图','historical_unknown':'未知区','coverage_unknown':'覆盖未知'}
-                src_cn='/'.join(label_map.get(k,k) for k in sorted(sources))
-            else:
-                src_cn=diagnostic.get('kind','?')
-            pos_cn=f', 最近({nearest[1]:+.2f},{nearest[2]:+.2f})m' if nearest else ''
-            summary=f'[{kind}/{stage}, {count}格, {src_cn}{pos_cn}]'
-            extra.append(f'stage={stage} kind={diagnostic.get("kind")} cells={count} src={sources}')
-            if nearest:
-                age=f',age={nearest[3]:.2f}s' if nearest[3] is not None else ''
-                extra.append(f'nearest_body=(dx={nearest[1]:+.2f}m,dy={nearest[2]:+.2f}m{age})')
-        pose_txt=f'({pose[0]:.2f},{pose[1]:.2f},{math.degrees(pose[2]):.1f}deg)' if pose else 'none'
-        stamp_txt=time.strftime('%H:%M:%S',time.localtime())
-        print(f'[{stamp_txt}] nav_fail kind={kind} state={state} reason={reason} {" ".join(extra)} pose={pose_txt}',file=sys.stderr,flush=True)
-        return summary
-
-    def collect(self,now):
-        if self.future is None or not self.future.done():return
-        future=self.future;token=self.job;self.future=None;self.job=None
-        try:result=future.result()
-        except Exception as exc:result=dict(ok=False,reason=str(exc),restart_required=self.native.process is None)
-        if token['kind']=='local' and result.get('restart_required'):
-            # The native process includes plugin initialization. After a timeout
-            # it needs the global startup budget, not repeated local cold starts.
-            self.need_global=True
-        radius=max(math.hypot(*v) for v in footprint(self.profile))
-        current_sweep_blocked = False
-        retry_from_current = False
-        keep_active_proposal = False
-        if token['kind']=='local' and not transform_compatible(token['transform'],self.transform,radius,self.grid['resolution']):
-            retry_from_current = True
-            keep_active_proposal = True
-            result=dict(ok=False,reason='定位修正已更新，重新计算局部预览')
-        if token['kind']=='local' and result.get('ok'):
-            start=token.get('start_pose');current=planar(self.prior_pose) if self.prior_pose else None
-            if self.local_grid is None:
-                retry_from_current = True
-                result=dict(ok=False,reason='等待当前障碍栅格')
-            elif not start or not current:
-                retry_from_current = True
-                result=dict(ok=False,reason='无法核对局部轨迹的实测起点')
-            else:
-                drift=math.dist(start[:2],current[:2])+2*radius*abs(math.sin(wrap(start[2]-current[2])/2))
-                moved=drift>max(.12,min(self.grid['resolution'],self.profile['geometry']['margin']/2))
-                # Always verify the robot's current footprint first; a blocked
-                # current pose must revoke and terminate execution immediately.
-                current_check=check_sweep([current],self.local_grid,self.profile)
-                if not current_check['valid']:
-                    current_sweep_blocked = True
-                    self.job_grids['collision']=self.local_grid
-                    result=dict(ok=False,reason='当前障碍复核未通过：'+current_check['reason'],diagnostic=current_check.get('diagnostic'))
-                elif moved:
-                    retry_from_current = True
-                    keep_active_proposal = True
-                    result=dict(ok=False,reason='局部结果已过期，等待新一轮预览')
-                else:
-                    # Current pose is clear; check the future horizon against the
-                    # latest obstacle grid. A newly scanned dynamic obstacle ahead
-                    # revokes control immediately (hold zero) and triggers replan;
-                    # persistent blocks (>= 2.5 s) still escalate to preview_blocked.
-                    checked=check_sweep([current]+result['trajectory'],self.local_grid,self.profile)
-                    if not checked['valid']:
-                        self.job_grids['collision']=self.local_grid
-                        result=dict(ok=False,reason='当前障碍复核未通过：'+checked['reason'],diagnostic=checked.get('diagnostic'))
-        now=self.now()  # Collision recheck time counts against the same budget.
-        kind=token['kind'];diagnostic=None
-        if (kind=='local' and retry_from_current and keep_active_proposal and not current_sweep_blocked
-                and self.control_proposal is not None
-                and self.control_proposal.get('epoch')==self.state.epoch
-                and now<min(self.control_proposal['at']+CONTROL_TTL,self.control_proposal['input_stamp']+INPUT_MAX_AGE)
-                and self.local_grid is not None and self.prior_pose is not None
-                and check_sweep([planar(self.prior_pose)],self.local_grid,self.profile)['valid']):
-            # Discard the stale in-flight job without revoking the still-valid
-            # previous proposal (its original 1.0 s deadline is never extended).
-            if self.state.jobs.get('local')==token:self.state.jobs.pop('local')
-            return
-        if kind=='local':self.control_proposal=None
-        if kind=='local' and token['id']==self.withdrawn_local_job and result.get('ok'):
-            # A newer velocity observation withdrew this job. A collision
-            # found above still goes through the normal revocation path.
-            if self.state.jobs.get('local')==token:self.state.jobs.pop('local')
-            return
-        if result.get('diagnostic'):
-            grid=self.job_grids['coverage'] if result['diagnostic']['stage']=='coverage' else self.job_grids['collision']
-            diagnostic=enrich(result['diagnostic'],grid,[0.,0.,0.],token['started'])
-        diag_stage=(result.get('diagnostic') or {}).get('stage')
-        if (kind=='local' and not result.get('ok') and not current_sweep_blocked
-                and not retry_from_current and diag_stage!='start' and not result.get('restart_required')):
-            # Non-start local failure (optimizer failure or future-horizon sweep
-            # clipping a newly observed obstacle): hold zero immediately and
-            # replan globally; escalate to blocked if persistent (>= 2.5 s).
-            if self.local_opt_fail_since is None:self.local_opt_fail_since=now
-            self.need_global=True
-            if now-self.local_opt_fail_since<2.5:
-                retry_from_current=True
-            else:
-                current_sweep_blocked=True
-        elif (kind=='global' and not result.get('ok') and self.path
-                and self.session.get('desired')=='preview'
-                and diag_stage!='start' and not result.get('restart_required')):
-            # Mid-mission non-start global replan failure (e.g. transient dynamic
-            # obstacle near goal or arc): hold zero and retry every 0.4 s for up
-            # to 2.5 s before escalating to no_route. Keep its timer independent
-            # of local MPPI so stale-path local runs cannot reset it.
-            self.control_proposal=None
-            if self.global_replan_fail_since is None:self.global_replan_fail_since=now
-            if now-self.global_replan_fail_since<2.5:
-                retry_from_current=True
-            else:
-                self.global_replan_fail_since=None
-        failure_state='no_route' if kind=='global' else 'preview_blocked'
-        if retry_from_current:failure_state='preview_stale'
-        reason_text=result.get('reason','')
-        if not result.get('ok'):
-            summary=self._log_failure(kind,failure_state,reason_text,diagnostic)
-            if summary and failure_state in ('preview_blocked','no_route'):
-                reason_text=f'{reason_text} {summary}' if reason_text else summary
-        accepted=self.state.finish(token,now,dict(state=failure_state,reason=reason_text,path_valid=bool(self.path),local_trajectory_valid=False,diagnostic=diagnostic),
-                                   current_sweep_blocked=current_sweep_blocked)
-        if not accepted:
-            if kind=='local':
-                self.local_candidate=[];self.local_transform=None;self.local_stamp=None;self.publish_path('local_trajectory',[])
-            return
-        if not result.get('ok'):
-            self.completed_command=self.session['command_id']
-            if kind=='global':
-                self.control_proposal=None
-                self.need_global=False
-                self.next_global_retry=now+(.4 if retry_from_current else 2.)
-                if retry_from_current:
-                    self.state.local_result_at=None;self.state.local_valid_until=None
-            elif retry_from_current:
-                self.state.local_result_at=None;self.state.local_valid_until=None
-            elif (result.get('diagnostic') or {}).get('stage')!='start' and self.replanner.update(now,True):
-                self.need_global=True
-            self.local_candidate=[];self.local_transform=None;self.local_stamp=None;self.publish_path('local_trajectory',[]);return
-        ns=str(self.get_clock().now().nanoseconds)
-        if kind=='global':
-            self.global_replan_fail_since=None
-            self.path=result['path'];self.path_stamp=ns;self.need_global=False;self.next_global_retry=None;self.completed_command=self.session['command_id']
-            self.state.result.update(path_valid=True,state='path_ready',path_stamp_ns=ns,reason='全局路线已更新，已结合历史地图与近期障碍；实时覆盖单独检查')
-            self.state.reason=self.state.result['reason']
-            self.publish_path('path',self.path,ns)
-        else:
-            self.local_opt_fail_since=None
-            enough=result['coverage_sufficient'];self.local_candidate=result['trajectory'];self.local_transform=copy.deepcopy(token['transform']);self.local_stamp=ns
-            controls=result.get('controls',[])
-            selected=select_control(controls,self.profile['motion']) if controls else None
-            if selected is not None:self.control_proposal=dict(id=token['id'],at=now,input_stamp=token['input_stamp'],epoch=self.state.epoch,control=selected)
-            self.state.result.update(state='preview_ready',local_trajectory_valid=True,coverage_sufficient=enough,local_stamp_ns=ns,preview_basis='map_plus_recent_points',compute_ms=result.get('elapsed_ms'),
-                reason='地图与近期障碍检查通过；完整实时覆盖已验证；仅预览' if enough else '地图与近期障碍检查通过；前方感知覆盖有限，仅作绕障预览')
-            self.state.reason=self.state.result['reason']
-            self.publish_path('local_trajectory',self.local_candidate,ns)
-            off_path=bool(self.path and self.prior_pose and min(math.dist(planar(self.prior_pose)[:2],q[:2]) for q in self.path)>.25)
-            blocked=result.get('reference_blocked',False) or off_path or math.dist(self.local_candidate[0][:2],self.local_candidate[-1][:2])<.02
-            if self.replanner.update(now,blocked):self.need_global=True
-    def submit_compute(self,fn,*args):
-        self.future=self.pool.submit(fn,*args)
-        def wake(_):
-            if not self.closing:self.compute_guard.trigger()
-        self.future.add_done_callback(wake)
     def tick(self):
         if self.closing:return
         try:self.update()
@@ -564,7 +336,7 @@ class Navigation(Node):
         self.publish_control_sample()
     def status_key(self):
         value=self.state.snapshot(self.now())
-        return (value['state'],value['path_valid'],value['local_trajectory_valid'],value['reason'],value['local_valid_until'],self.session['desired'],self.preparation_error)
+        return (value['state'],value['path_valid'],value['local_trajectory_valid'],value['reason'],value['local_valid_until'],self.session['desired'])
     def publish_control_sample(self):
         now=self.now();value=self.state.snapshot(now)
         sample=build_sample(status=value,session=self.session,now=now,proposal=self.control_proposal,
@@ -579,129 +351,13 @@ class Navigation(Node):
     def annotate_sample(self, sample):
         pass
 
-    def assemble_local(self,now):
-        # Keep the rolling costmap on the saved map's axes AND cell boundaries.
-        # Rotating historical cells into the odometry grid enlarged obstacles
-        # a second time and could mark a globally clear starting rig as blocked.
-        r=self.grid['resolution'];n=math.ceil(self.profile['observation']['window_m']/r);p=planar(self.prior_pose)
-        origin=[o+(math.floor((v-o)/r+1e-9)-n//2)*r for v,o in zip(p[:2],self.grid['origin'][:2])]
-        local=fast_resample_prior(self.grid,origin,n,r,[0.,0.,0.])
-        _,covered=self.volume.projected(now,self.base_pose)
-        obs=self.volume.grid
-        obsgrid=dict(width=obs.shape[0],height=obs.shape[1],resolution=obs.resolution,origin=obs.origin,cells=b'')
-        inverse=to_local([0.,0.,0.],self.transform)
-        coverage=fast_resample_prior(dict(obsgrid,cells=bytes(0 if v else 255 for v in covered)),origin,n,r,inverse);coverage.update(coverage=True,has_free=any(covered))
-        if self.direct_obstacles is not None and self.direct_obstacles.has_updates:
-            occupied=self.direct_obstacles.slice_local(origin,n,now)
-            evidence=self.direct_obstacles.evidence();ev_transform=[0.,0.,0.]
-        else:
-            occupied=self.volume.preview_projected(now,self.base_pose)
-            occupied=fast_resample_prior(dict(obsgrid,cells=occupied),origin,n,r,inverse)['cells']
-            evidence=self.volume.evidence();ev_transform=inverse
-        prior_cells=local['cells'];local=merge_observation(local,occupied)
-        local.update(prior_cells=prior_cells,live_cells=occupied,observation_evidence=evidence,evidence_transform=ev_transform)
-        self.local_grid=local;self.coverage_grid=coverage;self.grid_stamp=self.consumed_ns
-        self.publish_grid('local_costmap',local,'walker_prior_map');self.publish_grid('coverage',coverage,'walker_prior_map')
     def localization_valid(self):
         loc=read(self.runtime/'localization-status.json',{})
         return matches_localization(self.session,loc) and loc.get('valid') is True and loc.get('state')=='localized' and -.1<=time.time()-loc.get('updated_at',0)<=1.5
+
     def update(self):
-        self.sync_session()
-        if self.stop_requested:return
-        had_geometry_error=self.geometry_error is not None
-        self.consume_pair()
-        now=self.now();localized=self.localization_valid()
-        if self.geometry_error:raise ValueError(self.geometry_error)
-        if had_geometry_error:
-            self.state.reason='定位与姿态已恢复，等待重新规划'
-            if self.session['desired'] in ('plan','preview'):self.need_global=True
-        radius=max(math.hypot(*v) for v in footprint(self.profile))
-        if self.local_candidate and not transform_compatible(self.local_transform,self.transform,radius,self.grid['resolution']):
-            shift=math.inf if self.local_transform is None or self.transform is None else (
-                math.hypot(self.local_transform[0]-self.transform[0],self.local_transform[1]-self.transform[1])
-                +2*radius*abs(math.sin(wrap(self.local_transform[2]-self.transform[2])/2)))
-            still_clear=False
-            if shift<=.05 and self.prior_pose is not None and self.state.fresh(now):
-                if self.volume is not None and self.volume.grid is not None and self.grid_stamp!=self.consumed_ns:
-                    self.assemble_local(now)
-                if self.local_grid is not None:
-                    still_clear=check_sweep([planar(self.prior_pose)]+self.local_candidate,self.local_grid,self.profile)['valid']
-            if still_clear:
-                # Small localization adjustment kept the active short segment
-                # collision-free on the latest grid; keep moving smoothly while
-                # in-flight pre-correction jobs are still rejected on collect().
-                self.local_transform=copy.deepcopy(self.transform)
-            else:
-                # A larger or unsafe correction invalidates the active forecast
-                # immediately and triggers a clean replan at zero speed.
-                self.state.invalidate('定位修正超过预览容差，重新规划');self.clear()
-                self.need_global=self.session['desired'] in ('plan','preview')
-        old_epoch=self.state.epoch;self.state.observe(now,self.pose_stamp,self.cloud_stamp,localized)
-        if old_epoch!=self.state.epoch:
-            self.clear()
-            if self.session['desired'] in ('plan','preview'):self.need_global=True
-        if self.preparation is not None and self.preparation.done():
-            prepared=self.preparation;self.preparation=None
-            try:self.primitive=prepared.result()
-            except Exception as exc:
-                self.preparation_error='运动基元准备失败，请停止预览后重试：'+str(exc)
-                raise ValueError(self.preparation_error) from exc
-        # Recheck completed local work on the newest obstacle snapshot. Both
-        # assembly and collision checks count against the acceptance deadline.
-        if self.state.fresh(self.now()) and self.volume is not None and self.volume.grid is not None and self.grid_stamp!=self.consumed_ns:
-            self.assemble_local(self.now())
-        speed_unavailable=self.velocity is None
-        if speed_unavailable and self.job and self.job.get('kind')=='local':
-            self.withdrawn_local_job=self.job.get('id')
-        now=self.now();self.collect(now)
-        now=self.now()
-        if self.state.profile['missing'] or not self.state.fresh(now) or self.session['desired']=='paused' or not self.goal or not self.primitive:return
-        if speed_unavailable and self.path and self.session['desired']=='preview':
-            prior=self.state.result.get('state')
-            if prior not in ('preview_blocked','no_route','goal_reached'):
-                self.state.result.update(state='preview_stale',local_trajectory_valid=False,reason=HISTORY_WAIT)
-                self.state.reason=HISTORY_WAIT;self.control_proposal=None
-                if self.local_candidate or self.local_stamp:self.publish_path('local_trajectory',[])
-                self.local_candidate=[];self.local_transform=None;self.local_stamp=None
-        if self.future is not None:return
-        goal=[self.goal['x'],self.goal['y'],self.goal['yaw']]
-        if self.prior_pose and arrived(planar(self.prior_pose),goal,self.profile['motion']):
-            self.need_global=False;self.local_candidate=[];self.local_transform=None;self.local_stamp=None
-            self.state.result.update(state='goal_reached',path_valid=bool(self.path),local_trajectory_valid=False,reason='实测位姿已在终点位置和朝向容差内；仅预览')
-            self.state.reason=self.state.result['reason'];self.publish_path('local_trajectory',[]);return
-        if self.session['desired']=='preview' and self.next_global_retry is not None and now>=self.next_global_retry:
-            self.need_global=True;self.next_global_retry=None
-        if self.need_global:
-            self.job=self.state.begin('global',now)
-            if self.job is None:return
-            grid=self.grid
-            # Every global request, including the first, uses a fresh temporary
-            # obstacle overlay. The saved grid and final goal remain unchanged.
-            if self.direct_obstacles is not None and self.direct_obstacles.has_updates:
-                grid=self.direct_obstacles.overlay_global(self.grid,now)
-            elif self.volume.grid is not None:
-                obs=self.volume.grid;live=dict(width=obs.shape[0],height=obs.shape[1],resolution=obs.resolution,origin=obs.origin,cells=self.volume.preview_projected(now,self.base_pose))
-                grid=overlay_recent(self.grid,live,self.transform)
-            self.job_grids=dict(collision=grid)
-            job=self.job_input('plan',grid,planar(self.prior_pose),goal)
-            self.submit_compute(self.global_compute,job,grid);return
-        # The 50 ms timer and single in-flight future already bound the work.
-        # A second 100 ms throttle quantizes to 150 ms under timer jitter and
-        # can leave a 200 ms command without a fresh successor.
-        if self.session['desired']!='preview' or not self.path or speed_unavailable or self.global_replan_fail_since is not None:return
-        self.last_local=now
-        if self.local_grid is None:return
-        p=planar(self.prior_pose);local=self.local_grid;coverage=self.coverage_grid
-        reference=local_reference(self.path,p,[0.,0.,0.],self.profile['observation']['window_m']/2-max(math.hypot(*v) for v in footprint(self.profile)))
-        self.job=self.state.begin('local',self.now())
-        if self.job is None:return
-        self.job['transform']=copy.deepcopy(self.transform)
-        self.job['start_pose']=list(p)
-        self.job_grids=dict(collision=local,coverage=coverage)
-        # Keep the acceptance token identical to the stored epoch token.
-        self.state.jobs['local']=copy.deepcopy(self.job)
-        job=self.job_input('local',local,p,goal);job.update(path=reference,velocity=self.velocity)
-        self.submit_compute(self.local_compute,job,local,coverage)
+        raise NotImplementedError('Use NativeNavigation (nav2 backend)')
+
     def publish_footprints(self,status):
         delete=Marker();delete.action=Marker.DELETEALL;markers=[delete]
         ns=str(self.get_clock().now().nanoseconds);self.footprint_stamp=ns
@@ -714,6 +370,7 @@ class Navigation(Node):
                 m.pose.orientation.w=1.;m.scale.x=.025;m.color.a=1.;m.color.g=.75;m.color.r=.1 if i==0 or valid else .9;m.color.b=.7 if i==0 else .15;m.lifetime.nanosec=500000000
                 poly=transformed(vertices,p);m.points=[Point(x=float(x),y=float(y),z=0.) for x,y in poly+[poly[0]]];markers.append(m)
         self.pubs['footprint'].publish(MarkerArray(markers=markers))
+
     def publish_status(self):
         now=self.now();self.last_status=now;value=self.state.snapshot(now)
         self.last_status_key=self.status_key()
@@ -723,8 +380,6 @@ class Navigation(Node):
         if self.session['desired']=='paused' and not self.state.profile['missing']:
             value.update(state='paused',path_valid=False,local_trajectory_valid=False)
             if self.state.fresh(now):value['reason']='当前定位与实时点云有效'
-        if self.preparation is not None and not self.preparation.done():value.update(state='preparing',reason='正在准备该尺寸和转弯半径对应的运动基元')
-        if self.preparation_error:value.update(state='error',reason=self.preparation_error,path_valid=False,local_trajectory_valid=False)
         if self.local_candidate and not value['local_trajectory_valid']:
             self.local_candidate=[];self.local_transform=None;self.local_stamp=None;self.publish_path('local_trajectory',[])
         if not value['path_valid'] and self.path:self.clear()
@@ -737,19 +392,16 @@ class Navigation(Node):
             observation_valid=observation_valid,observation_basis='localized_points_reference_floor',
             input_age_s=max(0.,now-self.cloud_stamp) if self.cloud_stamp is not None else None,obstacle_persistence_s=1.,preview_basis='map_plus_recent_points',execution_available=False,desired=self.session['desired'])
         atomic_status(self.runtime/'navigation-status.json',value);self.pubs['status'].publish(String(data=json.dumps(value,ensure_ascii=False,allow_nan=False)))
+
     def close(self):
         self.closing=True
         self.state.invalidate('预览已停止');self.clear()
         self.publish_control_sample()
-        if self.future:
-            try:self.future.result(timeout=3.)
-            except Exception:pass
-        self.native.close();self.pool.shutdown(wait=False,cancel_futures=True)
         if rclpy.ok():self.publish_status()
 
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--root',default=str(ROOT));parser.add_argument('--nav-session-id',required=True);parser.add_argument('--backend',choices=('legacy','nav2'),default='legacy');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--root',default=str(ROOT));parser.add_argument('--nav-session-id',required=True);parser.add_argument('--backend',choices=('nav2',),default='nav2');args=parser.parse_args()
     stopping=False
     def stop(*_):
         nonlocal stopping
@@ -757,11 +409,8 @@ def main():
     signal.signal(signal.SIGINT,stop);signal.signal(signal.SIGTERM,stop)
     rclpy.init(args=['--ros-args','--disable-rosout-logs','--disable-external-lib-logs'],signal_handler_options=SignalHandlerOptions.NO);node=None
     try:
-        if args.backend == 'nav2':
-            from .native_navigation import NativeNavigation
-            node = NativeNavigation(args)
-        else:
-            node = Navigation(args)
+        from .native_navigation import NativeNavigation
+        node = NativeNavigation(args)
         while rclpy.ok() and not stopping and not node.stop_requested:rclpy.spin_once(node,timeout_sec=.1)
     finally:
         if node is not None:node.close();node.destroy_node()

@@ -47,4 +47,19 @@ class WorkerTests(unittest.TestCase):
             self.assertFalse(result['valid']);self.assertEqual(result['reason'],'cancelled')
             self.assertEqual(metadata['generation'],7)
 
+    def test_worker_limits_omp_threads_and_lowers_nice(self):
+        Worker=importlib.import_module('walker_localization.worker').Worker
+        import os
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);exe=root/'inspect_env'
+            exe.write_text('#!/usr/bin/env python3\nimport json, os\nprint(json.dumps({"valid": True, "omp": os.environ.get("OMP_NUM_THREADS"), "nice": os.nice(0)}))\n')
+            exe.chmod(0o700)
+            worker=Worker(exe,root/'work',timeout=5)
+            worker.start(b'pcd',root/'ref.pcd','',None,1,dict(generation=1))
+            worker.join(3)
+            result,_=worker.take()
+            self.assertTrue(result['valid'])
+            self.assertEqual(result['omp'],'1')
+            self.assertGreaterEqual(result['nice'],min(19,os.nice(0)+15))
+
 if __name__=='__main__':unittest.main()

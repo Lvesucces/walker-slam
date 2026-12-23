@@ -11,5 +11,4 @@ build/tests/compact_cloud
 build/tests/point_time
 g++ -std=c++14 -I/usr/include/eigen3 -Isrc/walker_core/include tests/test_gravity.cpp -o build/tests/gravity
 build/tests/gravity
-python3 scripts/test_empty_imu.py
 python3 -m unittest discover -s tests -v

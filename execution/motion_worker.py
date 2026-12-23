@@ -293,7 +293,7 @@ class YawRateTracker:
 
 
 def attach_imu_feedback(raw, control):
-    """Attach a read-only BEST_EFFORT /imu subscriber on raw.node when available."""
+    """Attach a read-only RELIABLE /imu subscriber on raw.node (matches motion board /imu QoS)."""
     node = getattr(raw, 'node', None)
     tracker = getattr(control, 'yaw_tracker', None)
     if node is None or tracker is None:
@@ -301,9 +301,15 @@ def attach_imu_feedback(raw, control):
     try:
         from rclpy.qos import QoSProfile, ReliabilityPolicy, DurabilityPolicy
         from sensor_msgs.msg import Imu
-        qos = QoSProfile(depth=32, reliability=ReliabilityPolicy.BEST_EFFORT,
+        old_sub = getattr(raw, '_walker_imu_sub', None)
+        if old_sub is not None and hasattr(node, 'destroy_subscription'):
+            try:
+                node.destroy_subscription(old_sub)
+            except Exception:
+                pass
+        qos = QoSProfile(depth=32, reliability=ReliabilityPolicy.RELIABLE,
                          durability=DurabilityPolicy.VOLATILE)
-        node.create_subscription(
+        raw._walker_imu_sub = node.create_subscription(
             Imu, '/imu',
             lambda msg: tracker.observe_imu(msg.angular_velocity.z, raw.now()),
             qos,
@@ -311,6 +317,27 @@ def attach_imu_feedback(raw, control):
         return True
     except Exception:
         return False
+
+
+def wait_for_imu_samples(script, io, control, stopping, timeout=0.8):
+    """If FastDDS /imu discovery lagged during standing check, wait briefly and retry once."""
+    tracker = getattr(control, 'yaw_tracker', None)
+    raw = getattr(io, 'raw', io)
+    if tracker is None or getattr(raw, 'node', None) is None:
+        return
+    if tracker._cal_count >= YAW_IMU_MIN_CAL_SAMPLES:
+        return
+    started = io.now()
+    retried = False
+    while io.now() - started < timeout and tracker._cal_count < YAW_IMU_MIN_CAL_SAMPLES:
+        if stopping():
+            raise script.StopRequested()
+        if not script.healthy(io.observe(), io.now(), {3}):
+            break
+        if not retried and tracker._cal_count == 0 and io.now() - started >= 0.35:
+            attach_imu_feedback(raw, control)
+            retried = True
+        script.tick(io)
 
 
 def parse_worker_flags(argv):
@@ -500,6 +527,7 @@ def run_navigation(script, io, control, stopping, emit):
         # Drain frames while the worker still accepts only heartbeats.
         if stopping():
             raise script.StopRequested()
+        wait_for_imu_samples(script, io, control, stopping)
         imu_ok, imu_bias, imu_samples = control.yaw_tracker.finish_calibration()
         if imu_ok:
             emit(f'已接入腰部 IMU 角速度闭环（零偏 {imu_bias:+.4f} rad/s，{imu_samples} 样本，1.22 Hz 陷波 + PI）。')
@@ -613,6 +641,7 @@ def run_manual(script, io, control, speed, stopping, emit):
 
         if stopping():
             raise script.StopRequested()
+        wait_for_imu_samples(script, io, control, stopping)
         imu_ok, imu_bias, imu_samples = control.yaw_tracker.finish_calibration()
         if imu_ok:
             emit(f'已接入腰部 IMU 角速度闭环（零偏 {imu_bias:+.4f} rad/s，{imu_samples} 样本，1.22 Hz 陷波 + PI）。')

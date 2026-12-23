@@ -164,11 +164,12 @@ class Trial:
         if valid_pose(map_to_odom):self.last_map_to_odom=list(map_to_odom)
         if math.dist(pose[:2],self.anchor[:2])>=.02:
             self.travel+=math.dist(pose[:2],self.anchor[:2]);self.anchor=list(pose)
-        if s.get('arrived') is True and not s.get('sample_stale'):
+        if not s.get('sample_stale'):
             pos_tol, yaw_tol = configured_goal_tolerances()
             if math.dist(pose[:2],[self.goal['x'],self.goal['y']])<=pos_tol and abs(wrap(pose[2]-self.goal['yaw']))<=yaw_tol:
                 return stop('实测位置与朝向已到终点容差内','arrived')
-            return stop('到点状态与实测位姿不一致')
+            if s.get('arrived') is True:
+                return stop('到点状态与实测位姿不一致')
         # Epoch bumps represent replanning revisions inside the same mission.
         # Older epochs cannot execute; newer epochs keep the mission alive.
         if s['state_epoch']<self.last_epoch:
@@ -323,7 +324,8 @@ class NavigationExecution:
             motion=self.manual.snapshot()
             if not self.state['active']:
                 if self.state['phase']=='stopping' and not motion['active']:
-                    self.state.update(phase='finished' if motion.get('stop_confirmed') else 'unconfirmed',stop_confirmed=motion.get('stop_confirmed') is True)
+                    clean_stop = motion.get('stop_confirmed') is True or (motion.get('launched') is False and motion.get('can_start') is True)
+                    self.state.update(phase='finished' if clean_stop else 'unconfirmed',stop_confirmed=clean_stop)
                 return
             if not motion['active'] or motion['session_id']!=self.state['session_id'] or motion['phase']=='stopping':
                 self._stop('运控脚本已退出或停止，任务不会自动恢复');return

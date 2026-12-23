@@ -160,9 +160,8 @@ class NativeSessionTests(unittest.TestCase):
             launch=['bash',str(ROOT/'scripts/run_navigation.sh'),'session']
             native=subprocess.check_output(launch,env=env,text=True).splitlines()
             self.assertEqual(native[-2:],['--backend','nav2'])
-            legacy=subprocess.check_output(launch,env=dict(env,WALKER_NAV_BACKEND='legacy'),text=True).splitlines()
-            self.assertEqual(legacy[-2:],['--nav-session-id','session'])
-            self.assertNotIn('--backend',legacy)
+            bad=subprocess.run(launch,env=dict(env,WALKER_NAV_BACKEND='legacy'),capture_output=True,text=True)
+            self.assertNotEqual(bad.returncode,0)
 
     def test_execution_lease_is_bound_to_command_and_expires(self):
         with tempfile.TemporaryDirectory() as directory:
