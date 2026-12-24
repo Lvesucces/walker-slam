@@ -70,19 +70,78 @@ bash scripts/build_localization.sh
 bash scripts/build_native_nav2.sh
 ```
 
-## 运行入口
+## 机器人启动与常用命令
 
-- **建图**：
+> 下面所有启动命令均为**纯观察 / 待命**，不会发送任何行走指令；真机行走前务必确认机器人已站稳且运控端已切入开发者模式。
+
+### 1. 建图（采集并保存新地图）
+
+```bash
+cd /mnt/walker-slam
+bash scripts/start.sh      # 启动 FAST-LIO + 建图 + 点云滤波 + Foxglove Bridge (8765)
+bash scripts/status.sh     # 查看建图与传感器状态
+bash scripts/save.sh       # 保存当前地图快照到 data/maps/
+bash scripts/stop.sh       # 停止建图
+```
+
+### 2. 重定位与原生 Nav2 执行底座（本仓库核心入口）
+
+```bash
+cd /mnt/walker-slam
+source /opt/ros/humble/setup.bash
+source install/setup.bash
+
+# 1) 查看已保存地图列表与当前模式
+python3 scripts/localization_control.py status
+
+# 2) 按 map_id / map_fingerprint 启动自动重定位（同时拉起滤波、FAST-LIO 与 Foxglove Bridge）
+python3 scripts/localization_control.py localize_start '{"map_id":"<MAP_ID>","map_fingerprint":"<FINGERPRINT>"}'
+
+# 3) 确保 Jetson 运控执行守护进程在线（纯待命，不发运动指令）
+python3 scripts/execution_client.py --ensure
+```
+
+- **原生 Nav2 单终点规划 / 预览**：由 `scripts/navigation_rpc.py` 与 `scripts/navigation_runtime.py` 驱动 `scripts/run_navigation.sh`（默认 `nav2` 后端），需先确保重定位状态 `.runtime/localization-status.json` 中 `valid == true`。
+- **真机执行守护进程**：`scripts/run_execution.sh`（`execution/execution_service.py`），仅在显式授权且标定 `profile_hash`、站立检查与运控权限均通过后才发送速度指令。
+
+### 3. 机载一体化启动与 HTTP API 检查（若板端部署了 `8090` 接口扩展）
+
+> 若 Jetson 机载 `/mnt/walker-slam/scripts/` 部署了外部 `start_agent_nav.sh` / `agent_nav_api.py`（未纳入本核心仓库），开机后可按如下方式一键拉起整套服务并检查就绪状态：
+
+```bash
+# 在 Jetson (默认 LAN: 192.168.31.47) 一键拉起重定位 + Bridge (8765) + 执行服务 + HTTP API (8090)
+bash /mnt/walker-slam/scripts/start_agent_nav.sh
+
+# 检查 8090 API 是否就绪（LAN 或远程组网 IP 均可，本地有代理时加 --noproxy '*'）
+curl --noproxy '*' http://<jetson-ip>:8090/api/nav/status
+
+# 查看当前地图已配置的目标点
+curl --noproxy '*' http://<jetson-ip>:8090/api/nav/points
+```
+
+- **就绪判定**：`/api/nav/status` 返回 `"ok": true`、`"localized": true`、`"can_start": true`、`"status": "idle"`。
+- **导航调用与停止**：
   ```bash
-  bash scripts/start.sh      # 启动 FAST-LIO + 建图 + 滤波 + Foxglove Bridge
-  bash scripts/status.sh     # 查看运行状态
-  bash scripts/save.sh       # 保存当前地图
-  bash scripts/stop.sh       # 停止建图
+  # 下发目标点（如 P1 / P2 / P3）
+  curl --noproxy '*' -X POST http://<jetson-ip>:8090/api/nav/goal \
+    -H "Content-Type: application/json" \
+    -d '{"point_id":"P1"}'
+
+  # 停止导航并确认 0 速站稳
+  curl --noproxy '*' -X POST http://<jetson-ip>:8090/api/nav/stop
   ```
-- **重定位**：通过 `scripts/localization_control.py` 或 `scripts/run_localization.sh` 指定已保存地图与指纹启动。
-- **原生 Nav2 导航（单终点预览与执行）**：
-  - 预览/规划会话由 `scripts/navigation_rpc.py` + `scripts/navigation_runtime.py` 管理，拉起 `scripts/run_navigation.sh`（默认 `nav2` 后端，纯预览不发速度指令）；
-  - 真机执行由 `scripts/run_execution.sh`（`execution/execution_service.py`）托管，仅在显式授权且标定 `profile_hash`、站立检查与控制权均通过后发送速度指令。
+- **状态流转**：`idle（未导航）` → `navigating（导航中）` → `arrived（已到位，保持 3 秒）` → 自动回到 `idle`。
+
+### 4. 上位机可视化端（配合配套 `lichtblick-web` 使用）
+
+- 浏览器控制/状态请求通过本机 `http://localhost:8080` 经 SSH 转发至 Jetson；实时 3D 点云与轨迹由浏览器直连 Jetson `ws://<jetson-ip>:8765`（`foxglove_bridge`）。
+```bash
+# 建立 SSH 复用连接并打开定位可视化页面
+python3 lichtblick-web/connect.py localization
+
+# 若上位机长时间休眠后页面状态异常，手动重启本机 8080 网页服务
+python3 lichtblick-web/manage.py restart
+```
 
 ## 测试
 
